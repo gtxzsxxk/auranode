@@ -4,7 +4,7 @@
 
 - **ESP-IDF version**: v6.0.2.
 - **Target**: `esp32c3` (RISC-V, single-core).
-- **Project name**: still `hello_world` in top-level `CMakeLists.txt`; should be renamed to `auranode`.
+- **Project name**: `auranode` in top-level `CMakeLists.txt`.
 - `MINIMAL_BUILD ON` means only components required by `main` and the bootloader are linked.
 - Any new driver component (e.g. `esp_driver_i2c`, `esp_timer`) or custom SCD40/OLED component must be added to `main/CMakeLists.txt` via `PRIV_REQUIRES` or `REQUIRES`.
 

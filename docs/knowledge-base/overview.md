@@ -8,17 +8,17 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 
 ```
 /home/hanyuan/esp/auranode/
-├── CMakeLists.txt              # Top-level project; MINIMAL_BUILD ON, project name still "hello_world"
-├── README.md                   # Stock hello_world documentation
+├── CMakeLists.txt              # Top-level project; MINIMAL_BUILD ON, project name "auranode"
+├── README.md                   # AuraNode project overview and build notes
 ├── CLAUDE.md                   # Project guidance and build notes
 ├── sdkconfig                   # Kconfig-generated config for ESP-IDF v6.0.2 / esp32c3
 ├── sdkconfig.ci                # CI defaults placeholder (currently empty)
-├── pytest_hello_world.py       # pytest-embedded tests for hello_world output
+├── pytest_auranode.py          # pytest-embedded tests for hello_world output
 ├── build/                      # Generated build artifacts
 │   └── project_description.json
 ├── main/                       # Application component
-│   ├── CMakeLists.txt          # Registers hello_world_main.c; PRIV_REQUIRES spi_flash
-│   └── hello_world_main.c      # Current app_main() entry point
+│   ├── CMakeLists.txt          # Registers auranode_main.c; PRIV_REQUIRES spi_flash
+│   └── auranode_main.c         # Current app_main() entry point
 └── docs/                       # Reference material and this knowledge base
     ├── SCD40模块资料/
     │   ├── SCD40_SCD41_Datasheet.pdf
@@ -35,7 +35,7 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 
 ### Current state
 
-`app_main()` in `main/hello_world_main.c` runs the stock hello-world routine: it prints "Hello world!", dumps chip/flash/heap information, counts down 10 seconds, and calls `esp_restart()`.
+`app_main()` in `main/auranode_main.c` runs the stock hello-world routine: it prints "Hello world!", dumps chip/flash/heap information, counts down 10 seconds, and calls `esp_restart()`.
 
 ### Intended runtime
 
@@ -49,10 +49,22 @@ A FreeRTOS application started from `app_main()` will periodically:
 
 Because `MINIMAL_BUILD` is enabled, every required ESP-IDF component (e.g. `esp_driver_i2c`, `esp_timer`) must be declared explicitly in `main/CMakeLists.txt` via `REQUIRES` or `PRIV_REQUIRES`.
 
+## Build quick reference
+
+Activate the ESP-IDF v6.0.2 environment before any build, flash, or test command:
+
+```bash
+source ~/.espressif/tools/activate_idf_v6.0.2.sh
+idf.py set-target esp32c3
+idf.py build
+```
+
+See `CLAUDE.md` for full build, flash, and test instructions.
+
 ## References
 
 - `CLAUDE.md` — project guidance, build commands, target notes.
-- `main/hello_world_main.c` — current `app_main()`.
+- `main/auranode_main.c` — current `app_main()`.
 - `main/CMakeLists.txt` — component registration and dependencies.
 - `CMakeLists.txt` — top-level project configuration.
 - `sdkconfig` — generated project configuration.

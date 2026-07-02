@@ -8,10 +8,10 @@ This file lists the original documentation, archives, and extracted code used to
 - `CLAUDE.md`
 - `CMakeLists.txt`
 - `main/CMakeLists.txt`
-- `main/hello_world_main.c`
+- `main/auranode_main.c`
 - `sdkconfig`
 - `sdkconfig.ci`
-- `pytest_hello_world.py`
+- `pytest_auranode.py`
 - `build/project_description.json`
 
 ## SCD40 sensor

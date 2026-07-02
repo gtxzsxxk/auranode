@@ -25,11 +25,13 @@ Structured reference summaries derived from the docs above are maintained under 
 
 This project is built with **ESP-IDF v6.0.2** and targets **esp32c3**.
 
-The ESP-IDF installation used for the existing build is at `/home/hanyuan/.espressif/v6.0.2/esp-idf`. Before running any build, flash, or test command you must source the ESP-IDF environment:
+The ESP-IDF installation used for the existing build is at `/home/hanyuan/.espressif/v6.0.2/esp-idf`. Before running any build, flash, or test command you must activate the ESP-IDF environment:
 
 ```bash
-. /home/hanyuan/.espressif/v6.0.2/esp-idf/export.sh
+source ~/.espressif/tools/activate_idf_v6.0.2.sh
 ```
+
+(If the activation script is unavailable, fall back to `. /home/hanyuan/.espressif/v6.0.2/esp-idf/export.sh`.)
 
 Then verify the target:
 
@@ -76,21 +78,21 @@ idf.py build
 
 ## Tests
 
-Tests are written with `pytest` and `pytest-embedded-idf`. The existing test file is `pytest_hello_world.py`.
+Tests are written with `pytest` and `pytest-embedded-idf`. The test file is `pytest_auranode.py`.
 
 Run the generic hello-world test against the esp32c3 target:
 
 ```bash
-pytest --target esp32c3 -k test_hello_world
+pytest --target esp32c3 -k test_auranode
 ```
 
 Run a single test function:
 
 ```bash
-pytest --target esp32c3 -k test_hello_world pytest_hello_world.py
+pytest --target esp32c3 -k test_auranode pytest_auranode.py
 ```
 
-Host/qemu tests are also present (`test_hello_world_host`) and require the qemu environment provided by `pytest-embedded-qemu`.
+Host/qemu tests are also present (`test_auranode_host`) and require the qemu environment provided by `pytest-embedded-qemu`.
 
 ## Code architecture
 
@@ -98,8 +100,8 @@ The project follows the standard ESP-IDF component layout:
 
 - `CMakeLists.txt` — project entry point; imports ESP-IDF and enables minimal build.
 - `main/` — the application component.
-  - `main/CMakeLists.txt` — registers `hello_world_main.c` and declares private dependencies (`spi_flash`).
-  - `main/hello_world_main.c` — current `app_main()` entry point; will be replaced/extended with AuraNode logic.
+  - `main/CMakeLists.txt` — registers `auranode_main.c` and declares private dependencies (`spi_flash`).
+  - `main/auranode_main.c` — current `app_main()` entry point; will be replaced/extended with AuraNode logic.
 - `sdkconfig` / `sdkconfig.ci` — Kconfig-generated project configuration.
 - `build/` — generated build artifacts, including `compile_commands.json` and `project_description.json`.
 
@@ -110,8 +112,8 @@ The intended runtime architecture is a FreeRTOS application started from `app_ma
 ## Important notes
 
 - Target chip: **ESP32-C3** (RISC-V, single-core). Do not assume Xtensa features or dual-core APIs.
-- The build directory is already populated from a previous `hello_world` build. Run `idf.py fullclean` if the target or `sdkconfig` changes substantially.
-- The project name in `CMakeLists.txt` is currently `hello_world`; rename it to `auranode` when refactoring the template into the real application.
+- The build directory is already populated from a previous build. Run `idf.py fullclean` if the target or `sdkconfig` changes substantially.
+- The project name in `CMakeLists.txt` is `auranode`.
 
 ## Knowledge base maintenance
 
