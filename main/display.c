@@ -5,10 +5,6 @@
 #include "droplet_icon.xbm"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
-#include "face_excellent.xbm"
-#include "face_fair.xbm"
-#include "face_good.xbm"
-#include "face_poor.xbm"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -24,8 +20,9 @@
 
 #define U8G2_I2C_MAX_BUFFER 1024
 
-#define FONT_LARGE  u8g2_font_inb24_mn
-#define FONT_MEDIUM u8g2_font_helvB12_tf
+/* Fonts tuned for a 128x64 layout without overlap. */
+#define FONT_LARGE  u8g2_font_inb21_mn
+#define FONT_MEDIUM u8g2_font_helvB10_tf
 #define FONT_SMALL  u8g2_font_6x12_tf
 
 /* Horizontal offset for this SH1106 module: centres the 128 pixel
@@ -33,19 +30,10 @@
  */
 #define OLED_X_OFFSET 2
 
-static const unsigned char *face_bitmaps[] = {
-    [AIR_EXCELLENT] = face_excellent_bits,
-    [AIR_GOOD] = face_good_bits,
-    [AIR_FAIR] = face_fair_bits,
-    [AIR_POOR] = face_poor_bits,
-};
-
-static const char *quality_labels[] = {
-    [AIR_EXCELLENT] = "EXCELLENT",
-    [AIR_GOOD] = "GOOD",
-    [AIR_FAIR] = "FAIR",
-    [AIR_POOR] = "POOR",
-};
+/* Status icon geometry. */
+#define WIFI_ICON_X	 0
+#define BATTERY_ICON_X	 (128 - battery_icon_width)
+#define TOP_BAR_CENTRE_Y 8
 
 /* Shared state defined here. */
 sensor_data_t g_sensor_data;
@@ -248,54 +236,44 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	return ESP_OK;
 }
 
-static air_quality_t evaluate_air_quality(uint16_t co2_ppm)
+/* Draw the WiFi status icon. When not connected, overlay a cross. */
+static void draw_wifi_icon(bool connected)
 {
-	static const uint16_t thresholds[] = {700, 1000, 1500};
-	static const uint16_t hysteresis = 50;
-	static air_quality_t current_quality = AIR_EXCELLENT;
+	u8g2_DrawXBM(&u8g2, WIFI_ICON_X, 0, wifi_icon_width, wifi_icon_height,
+		     wifi_icon_bits);
+	if (!connected) {
+		uint8_t x0 = WIFI_ICON_X + 2;
+		uint8_t y0 = 2;
+		uint8_t x1 = WIFI_ICON_X + wifi_icon_width - 3;
+		uint8_t y1 = wifi_icon_height - 3;
 
-	switch (current_quality) {
-	case AIR_EXCELLENT:
-		if (co2_ppm > thresholds[0] + hysteresis)
-			current_quality = AIR_GOOD;
-		break;
-	case AIR_GOOD:
-		if (co2_ppm > thresholds[1] + hysteresis)
-			current_quality = AIR_FAIR;
-		else if (co2_ppm < thresholds[0] - hysteresis)
-			current_quality = AIR_EXCELLENT;
-		break;
-	case AIR_FAIR:
-		if (co2_ppm > thresholds[2] + hysteresis)
-			current_quality = AIR_POOR;
-		else if (co2_ppm < thresholds[1] - hysteresis)
-			current_quality = AIR_GOOD;
-		break;
-	case AIR_POOR:
-		if (co2_ppm < thresholds[2] - hysteresis)
-			current_quality = AIR_FAIR;
-		break;
+		u8g2_DrawLine(&u8g2, x0, y0, x1, y1);
+		u8g2_DrawLine(&u8g2, x0, y1, x1, y0);
 	}
-	return current_quality;
 }
 
-static void draw_boxed_label(u8g2_t *u8g2, uint8_t x, uint8_t y,
-			     const char *text)
+/* Draw the battery icon. When charging, overlay a lightning bolt. */
+static void draw_battery_icon(bool charging)
 {
-	u8g2_uint_t w = u8g2_GetStrWidth(u8g2, text);
-	u8g2_uint_t h = u8g2_GetAscent(u8g2) - u8g2_GetDescent(u8g2);
-	uint8_t padding = 2;
+	u8g2_DrawXBM(&u8g2, BATTERY_ICON_X, 0, battery_icon_width,
+		     battery_icon_height, battery_icon_bits);
+	if (charging) {
+		uint8_t bx = BATTERY_ICON_X + battery_icon_width / 2;
 
-	u8g2_DrawFrame(u8g2, x, y, w + padding * 2, h + padding * 2);
-	u8g2_DrawStr(u8g2, x + padding, y + padding + u8g2_GetAscent(u8g2),
-		     text);
+		u8g2_DrawLine(&u8g2, bx, 3, bx - 3, 8);
+		u8g2_DrawLine(&u8g2, bx - 3, 8, bx + 1, 8);
+		u8g2_DrawLine(&u8g2, bx + 1, 8, bx - 2, 13);
+		u8g2_DrawLine(&u8g2, bx - 2, 13, bx + 3, 7);
+		u8g2_DrawLine(&u8g2, bx + 3, 7, bx - 1, 7);
+		u8g2_DrawLine(&u8g2, bx - 1, 7, bx, 3);
+	}
 }
 
 static void draw_page_dots(u8g2_t *u8g2, uint8_t x, uint8_t y, uint8_t current,
 			   uint8_t total)
 {
-	uint8_t radius = 3;
-	uint8_t gap = 8;
+	uint8_t radius = 2;
+	uint8_t gap = 6;
 
 	for (uint8_t i = 0; i < total; i++) {
 		uint8_t cx = x + i * gap;
@@ -309,54 +287,44 @@ static void draw_page_dots(u8g2_t *u8g2, uint8_t x, uint8_t y, uint8_t current,
 static void render_home_page(const sensor_data_t *data)
 {
 	char buf[32];
-	air_quality_t quality = evaluate_air_quality(data->co2_ppm);
 
 	u8g2_ClearBuffer(&u8g2);
 
-	/* Status icons. */
-	u8g2_DrawXBM(&u8g2, 0, 0, wifi_icon_width, wifi_icon_height,
-		     wifi_icon_bits);
-	u8g2_DrawXBM(&u8g2, 128 - battery_icon_width, 0, battery_icon_width,
-		     battery_icon_height, battery_icon_bits);
+	/* Top status bar: WiFi (left), page dots (centre), battery (right). */
+	draw_wifi_icon(false);
+	draw_battery_icon(true);
+	draw_page_dots(&u8g2, 55, TOP_BAR_CENTRE_Y, 0, 4);
 
-	/* CO2 label and value. */
+	/* CO2 label and unit, top-aligned. */
 	u8g2_SetFont(&u8g2, FONT_SMALL);
-	u8g2_DrawStr(&u8g2, 0, 30, "CO2");
+	u8g2_DrawStr(&u8g2, 4, 28, "CO2");
+	u8g2_uint_t ppm_w = u8g2_GetStrWidth(&u8g2, "ppm");
+	u8g2_DrawStr(&u8g2, 124 - ppm_w, 28, "ppm");
 
+	/* Large CO2 value, right-aligned next to ppm. */
 	u8g2_SetFont(&u8g2, FONT_LARGE);
 	if (data->ready) {
 		snprintf(buf, sizeof(buf), "%u", data->co2_ppm);
 	} else {
 		snprintf(buf, sizeof(buf), "--");
 	}
-	u8g2_DrawStr(&u8g2, 22, 38, buf);
+	u8g2_uint_t co2_w = u8g2_GetStrWidth(&u8g2, buf);
+	u8g2_DrawStr(&u8g2, 124 - ppm_w - 6 - co2_w, 40, buf);
 
-	u8g2_SetFont(&u8g2, FONT_SMALL);
-	u8g2_DrawStr(&u8g2, 100, 30, "ppm");
-
-	/* Comfort box and face (kept within 128 px width). */
-	u8g2_SetFont(&u8g2, FONT_SMALL);
-	draw_boxed_label(&u8g2, 58, 12, quality_labels[quality]);
-	u8g2_DrawXBM(&u8g2, 84, 30, face_excellent_width, face_excellent_height,
-		     face_bitmaps[quality]);
-
-	/* Divider. */
-	u8g2_DrawHLine(&u8g2, 0, 48, 128);
-
-	/* Temperature and humidity. */
-	u8g2_DrawXBM(&u8g2, 0, 50, thermometer_icon_width,
-		     thermometer_icon_height, thermometer_icon_bits);
+	/* Temperature and humidity at the bottom. */
 	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+
+	u8g2_DrawXBM(&u8g2, 4, 48, thermometer_icon_width,
+		     thermometer_icon_height, thermometer_icon_bits);
 	snprintf(buf, sizeof(buf), "%.1f'C", data->temperature_c);
-	u8g2_DrawStr(&u8g2, 12, 63, buf);
+	u8g2_DrawStr(&u8g2, 18, 61, buf);
 
-	u8g2_DrawXBM(&u8g2, 70, 50, droplet_icon_width, droplet_icon_height,
-		     droplet_icon_bits);
 	snprintf(buf, sizeof(buf), "%.0f%%", data->rh_pct);
-	u8g2_DrawStr(&u8g2, 82, 63, buf);
-
-	/* Page dots: page 1 of 4, kept within 128 px width. */
-	draw_page_dots(&u8g2, 94, 60, 0, 4);
+	u8g2_uint_t rh_w = u8g2_GetStrWidth(&u8g2, buf);
+	u8g2_DrawXBM(&u8g2, 124 - rh_w - 4 - droplet_icon_width, 48,
+		     droplet_icon_width, droplet_icon_height,
+		     droplet_icon_bits);
+	u8g2_DrawStr(&u8g2, 124 - rh_w, 61, buf);
 
 	u8g2_SendBuffer(&u8g2);
 	sh1106_clear_extra_columns();

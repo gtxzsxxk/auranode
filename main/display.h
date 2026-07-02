@@ -20,16 +20,6 @@ extern "C" {
 #define OLED_I2C_ADDR 0x3C
 
 /**
- * @brief Comfort/air-quality levels.
- */
-typedef enum {
-	AIR_EXCELLENT,
-	AIR_GOOD,
-	AIR_FAIR,
-	AIR_POOR,
-} air_quality_t;
-
-/**
  * @brief Sensor data shared between SCD41 reader and display tasks.
  */
 typedef struct {
