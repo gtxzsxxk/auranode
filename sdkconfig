@@ -938,6 +938,31 @@ CONFIG_COMPILER_CXX_GLIBCXX_CONSTEXPR_NO_CHANGE=y
 #
 
 #
+# Legacy Driver Configurations
+#
+
+#
+# Legacy TWAI Driver Configurations
+#
+# default:
+# CONFIG_TWAI_ISR_IN_IRAM_LEGACY is not set
+# default:
+# CONFIG_TWAI_SUPPRESS_DEPRECATE_WARN is not set
+# default:
+# CONFIG_TWAI_SKIP_LEGACY_CONFLICT_CHECK is not set
+# end of Legacy TWAI Driver Configurations
+
+#
+# Legacy I2C Driver Configurations
+#
+# default:
+# CONFIG_I2C_SUPPRESS_DEPRECATE_WARN is not set
+# default:
+# CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK is not set
+# end of Legacy I2C Driver Configurations
+# end of Legacy Driver Configurations
+
+#
 # eFuse Bit Manager
 #
 # default:
@@ -959,7 +984,7 @@ CONFIG_ESP_ERR_TO_NAME_LOOKUP=y
 # GDMA Configurations
 #
 # default:
-# CONFIG_GDMA_CTRL_FUNC_IN_IRAM is not set
+CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y
 # default:
 CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
 # default:
@@ -985,6 +1010,17 @@ CONFIG_GDMA_OBJ_DRAM_SAFE=y
 # default:
 CONFIG_I2C_MASTER_ISR_HANDLER_IN_IRAM=y
 # end of ESP-Driver:I2C Configurations
+
+#
+# ESP-Driver:SPI Configurations
+#
+# default:
+CONFIG_SPI_MASTER_ISR_IN_IRAM=y
+# default:
+# CONFIG_SPI_SLAVE_IN_IRAM is not set
+# default:
+CONFIG_SPI_SLAVE_ISR_IN_IRAM=y
+# end of ESP-Driver:SPI Configurations
 
 #
 # Hardware Settings
@@ -1141,6 +1177,8 @@ CONFIG_ESP_BROWNOUT_USE_INTR=y
 # end of Power Supplier
 
 # default:
+CONFIG_ESP_SPI_BUS_LOCK_ISR_FUNCS_IN_IRAM=y
+# default:
 CONFIG_ESP_INTR_IN_IRAM=y
 # end of Hardware Settings
 
@@ -1195,6 +1233,10 @@ CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=y
 # default:
 CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU=y
 # end of Power Management
+
+#
+# ESP PSRAM
+#
 
 #
 # ESP Ringbuf
@@ -2082,6 +2124,161 @@ CONFIG_SPI_FLASH_SUPPORT_TH_CHIP=y
 # default:
 CONFIG_SPI_FLASH_ENABLE_ENCRYPTED_READ_WRITE=y
 # end of SPI Flash driver
+
+#
+# u8g2 Configuration
+#
+# default:
+CONFIG_U8G2_DISPLAY_DRIVER_ALL=y
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_A2PRINTER is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_CH1120 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_GP1247AI is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_GP1287AI is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_GP1294AI is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_GU800 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_HD44102 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_IL3820 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_IST3020 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_IST3088 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_IST7920 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_KS0108 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_LC7981 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_LD7032 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_LS013B7DH03 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_MAX7219 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_PCD8544 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_PCF8812 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_PCF8814 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_S1D15300 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_S1D15721 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_S1D15E06 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SBN1661 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SED1330 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SH1106 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SH1107 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SH1108 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SH1122 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1305 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1306 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1309 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1312 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1315 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1316 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1317 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1318 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1320 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1322 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1325 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1326 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1327 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1329 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1362 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1363 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1606 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_SSD1607 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7302 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7305 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7511 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST75160 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST75161 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST75256 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7528 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST75320 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7539 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7565 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7567 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7571 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7586S is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7588 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_ST7920 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_STDIO is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_T6963 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1601 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1604 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1608 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1609 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1610 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1611 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1617 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1628 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1638 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1698 is not set
+# default:
+# CONFIG_U8G2_DISPLAY_DRIVER_UC1701 is not set
+# end of u8g2 Configuration
 # end of Component config
 
 # default:
