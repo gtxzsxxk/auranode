@@ -27,3 +27,6 @@ __pycache__/
 # Logs / temp
 *.log
 *.tmp
+
+# Superpowers visual companion
+.superpowers/

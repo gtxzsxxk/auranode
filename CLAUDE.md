@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The SCD41 I²C driver and 5-second UART reader task are implemented; the OLED driver is not yet implemented.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The SCD41 I²C driver and 5-second UART reader task are implemented. The OLED home-page design is approved and documented in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`; the OLED driver code is not yet implemented.
 
 Hardware reference material lives under `docs/`:
 
@@ -93,9 +93,10 @@ The project follows the standard ESP-IDF component layout:
 
 - `CMakeLists.txt` — project entry point; imports ESP-IDF and enables minimal build.
 - `main/` — the application component.
-  - `main/CMakeLists.txt` — registers `auranode_main.c` and `scd41.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c`.
-  - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9 and the `scd41_reader_task`.
+  - `main/CMakeLists.txt` — registers `auranode_main.c`, `scd41.c`, and `display.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c` plus the external `u8g2` component.
+  - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9, the `scd41_reader_task`, and the `display_task`.
   - `main/scd41.h` / `main/scd41.c` — SCD41 I²C driver with CRC-8 and data parsing.
+  - `main/display.h` / `main/display.c` — SH1106 OLED driver and home-page UI rendering (design approved, implementation pending).
 - `sdkconfig` / `sdkconfig.ci` — Kconfig-generated project configuration.
 - `build/` — generated build artifacts, including `compile_commands.json` and `project_description.json`.
 

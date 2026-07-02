@@ -145,6 +145,44 @@ idf_component_register(SRCS "auranode_main.c"
 
 (Adjust based on the actual implementation.)
 
+## OLED display driver
+
+For the 1.3" SH1106 OLED, we use **u8g2** as an external component from the
+Espressif Component Registry:
+
+```bash
+idf.py add-dependency "olikraus/u8g2^2.35.19"
+```
+
+Then add `u8g2` to `REQUIRES` in `main/CMakeLists.txt`:
+
+```cmake
+REQUIRES esp_driver_i2c u8g2
+```
+
+u8g2 setup for the 128×64 SH1106 module:
+
+```c
+#include "u8g2.h"
+
+static u8g2_t u8g2;
+
+u8g2_Setup_sh1106_i2c_128x64_noname_f(
+    &u8g2, U8G2_R0,
+    u8x8_byte_hw_i2c,
+    u8x8_gpio_and_delay);
+u8g2_InitDisplay(&u8g2);
+u8g2_SetPowerSave(&u8g2, 0);
+```
+
+The byte-level callback `u8x8_byte_hw_i2c` forwards u8g2 transactions to
+ESP-IDF's `i2c_master_transmit`, reusing the same bus handle already created for
+the SCD41. The OLED slave address is `0x3C`.
+
+ESP-IDF v6.0.2 also bundles `esp_lcd` with a native SSD1306 panel driver, but it
+does not support SH1106 out of the box. See the full home-page design spec at
+`docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
+
 ## References
 
 - `docs/esp_doc/api-reference/peripherals/i2c.rst`

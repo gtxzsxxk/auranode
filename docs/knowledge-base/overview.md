@@ -2,7 +2,7 @@
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" monochrome OLED screen. The SCD41 I²C driver and 5-second UART reader task are now implemented; the OLED driver is not yet implemented.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" monochrome OLED screen. The SCD41 I²C driver and 5-second UART reader task are now implemented. The OLED home-page design has been approved; implementation is tracked in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
 
 ## Core directory tree
 
