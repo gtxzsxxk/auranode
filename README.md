@@ -9,7 +9,6 @@ This project is under development. It currently runs the stock ESP-IDF hello-wor
 - `CMakeLists.txt` — top-level project configuration.
 - `main/auranode_main.c` — application entry point (`app_main`).
 - `main/CMakeLists.txt` — component registration.
-- `pytest_auranode.py` — pytest-embedded test scripts.
 - `sdkconfig` / `sdkconfig.ci` — project configuration.
 
 ## Build

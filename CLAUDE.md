@@ -87,24 +87,6 @@ idf.py fullclean
 idf.py build
 ```
 
-## Tests
-
-Tests are written with `pytest` and `pytest-embedded-idf`. The test file is `pytest_auranode.py`.
-
-Run the generic hello-world test against the esp32c3 target:
-
-```bash
-pytest --target esp32c3 -k test_auranode
-```
-
-Run a single test function:
-
-```bash
-pytest --target esp32c3 -k test_auranode pytest_auranode.py
-```
-
-Host/qemu tests are also present (`test_auranode_host`) and require the qemu environment provided by `pytest-embedded-qemu`.
-
 ## Code architecture
 
 The project follows the standard ESP-IDF component layout:
