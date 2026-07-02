@@ -1,0 +1,29 @@
+# ESP-IDF build output
+/build/
+
+# menuconfig backup
+/sdkconfig.old
+
+# Local caches
+.cache/
+
+# ESP-IDF component manager
+managed_components/
+dependencies.lock
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Logs / temp
+*.log
+*.tmp

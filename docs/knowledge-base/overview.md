@@ -1,0 +1,58 @@
+# AuraNode Knowledge Base — Overview
+
+## Project overview
+
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD40 sensor and display the values on a 1.3" monochrome OLED screen. At this stage the repository is still the ESP-IDF `hello_world` template: the sensor/display drivers and application logic are not yet implemented.
+
+## Core directory tree
+
+```
+/home/hanyuan/esp/auranode/
+├── CMakeLists.txt              # Top-level project; MINIMAL_BUILD ON, project name still "hello_world"
+├── README.md                   # Stock hello_world documentation
+├── CLAUDE.md                   # Project guidance and build notes
+├── sdkconfig                   # Kconfig-generated config for ESP-IDF v6.0.2 / esp32c3
+├── sdkconfig.ci                # CI defaults placeholder (currently empty)
+├── pytest_hello_world.py       # pytest-embedded tests for hello_world output
+├── build/                      # Generated build artifacts
+│   └── project_description.json
+├── main/                       # Application component
+│   ├── CMakeLists.txt          # Registers hello_world_main.c; PRIV_REQUIRES spi_flash
+│   └── hello_world_main.c      # Current app_main() entry point
+└── docs/                       # Reference material and this knowledge base
+    ├── SCD40模块资料/
+    │   ├── SCD40_SCD41_Datasheet.pdf
+    │   └── SparkFun_SCD4x_Arduino_Library.rar
+    ├── 1.3寸OLED显示屏模块资料V2.0/
+    │   ├── 数据手册/
+    │   ├── 原理图/
+    │   └── 测试程序/           # MCU example archives (I2C and SPI)
+    ├── esp_doc/                # Local ESP-IDF v6.x Programming Guide sources
+    └── knowledge-base/         # This knowledge base
+```
+
+## Business logic summary
+
+### Current state
+
+`app_main()` in `main/hello_world_main.c` runs the stock hello-world routine: it prints "Hello world!", dumps chip/flash/heap information, counts down 10 seconds, and calls `esp_restart()`.
+
+### Intended runtime
+
+A FreeRTOS application started from `app_main()` will periodically:
+
+1. Initialize the ESP-IDF I2C master bus and attach the SCD40 and OLED devices.
+2. Start SCD40 periodic measurement and wait for data-ready.
+3. Read CO₂, temperature, and humidity from the SCD40.
+4. Render the values on the 128×64 OLED display.
+5. Repeat on a timer or in dedicated tasks.
+
+Because `MINIMAL_BUILD` is enabled, every required ESP-IDF component (e.g. `esp_driver_i2c`, `esp_timer`) must be declared explicitly in `main/CMakeLists.txt` via `REQUIRES` or `PRIV_REQUIRES`.
+
+## References
+
+- `CLAUDE.md` — project guidance, build commands, target notes.
+- `main/hello_world_main.c` — current `app_main()`.
+- `main/CMakeLists.txt` — component registration and dependencies.
+- `CMakeLists.txt` — top-level project configuration.
+- `sdkconfig` — generated project configuration.
