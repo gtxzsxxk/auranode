@@ -1,10 +1,11 @@
-#include <stdio.h>
-#include "sdkconfig.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "scd41.h"
+#include "sdkconfig.h"
+
+#include <stdio.h>
 
 #define TAG "auranode"
 
@@ -12,105 +13,113 @@
 #define SCD41_SCL_GPIO 9
 
 #define READER_STACK_SIZE 4096
-#define READER_PRIORITY   5
+#define READER_PRIORITY	  5
 
 static void scd41_reader_task(void *pvParameters)
 {
-    i2c_master_dev_handle_t scd41_dev = (i2c_master_dev_handle_t)pvParameters;
+	i2c_master_dev_handle_t scd41_dev =
+	    (i2c_master_dev_handle_t)pvParameters;
 
-    /* Wait for SCD4x power-up (datasheet: up to 1000 ms). */
-    vTaskDelay(pdMS_TO_TICKS(1000));
+	/* Wait for SCD4x power-up (datasheet: up to 1000 ms). */
+	vTaskDelay(pdMS_TO_TICKS(1000));
 
-    /* Stop any periodic measurement that might already be running. */
-    esp_err_t err = scd41_stop_periodic_measurement(scd41_dev);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Stop periodic measurement failed or sensor was idle: %s", esp_err_to_name(err));
-    }
-    vTaskDelay(pdMS_TO_TICKS(500));
+	/* Stop any periodic measurement that might already be running. */
+	esp_err_t err = scd41_stop_periodic_measurement(scd41_dev);
+	if (err != ESP_OK) {
+		ESP_LOGW(
+		    TAG,
+		    "Stop periodic measurement failed or sensor was idle: %s",
+		    esp_err_to_name(err));
+	}
+	vTaskDelay(pdMS_TO_TICKS(500));
 
-    err = scd41_start_periodic_measurement(scd41_dev);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to start periodic measurement: %s", esp_err_to_name(err));
-        vTaskDelete(NULL);
-    }
+	err = scd41_start_periodic_measurement(scd41_dev);
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to start periodic measurement: %s",
+			 esp_err_to_name(err));
+		vTaskDelete(NULL);
+	}
 
-    /* First sample is available after ~5 seconds. */
-    vTaskDelay(pdMS_TO_TICKS(5000));
+	/* First sample is available after ~5 seconds. */
+	vTaskDelay(pdMS_TO_TICKS(5000));
 
-    while (1) {
-        bool ready = false;
-        for (int retries = 0; retries < 50 && !ready; retries++) {
-            err = scd41_get_data_ready_status(scd41_dev, &ready);
-            if (err != ESP_OK) {
-                ESP_LOGE(TAG, "Data ready status failed: %s", esp_err_to_name(err));
-                break;
-            }
-            if (!ready) {
-                vTaskDelay(pdMS_TO_TICKS(100));
-            }
-        }
+	while (1) {
+		bool ready = false;
+		for (int retries = 0; retries < 50 && !ready; retries++) {
+			err = scd41_get_data_ready_status(scd41_dev, &ready);
+			if (err != ESP_OK) {
+				ESP_LOGE(TAG, "Data ready status failed: %s",
+					 esp_err_to_name(err));
+				break;
+			}
+			if (!ready) {
+				vTaskDelay(pdMS_TO_TICKS(100));
+			}
+		}
 
-        if (ready) {
-            uint16_t co2_ppm;
-            float temperature_c;
-            float rh_pct;
-            err = scd41_read_measurement(scd41_dev, &co2_ppm, &temperature_c, &rh_pct);
-            if (err == ESP_OK) {
-                printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
-                       co2_ppm, temperature_c, rh_pct);
-                fflush(stdout);
-            } else {
-                ESP_LOGE(TAG, "Read measurement failed: %s", esp_err_to_name(err));
-            }
-        } else {
-            ESP_LOGW(TAG, "Sensor data not ready");
-        }
+		if (ready) {
+			uint16_t co2_ppm;
+			float temperature_c;
+			float rh_pct;
+			err = scd41_read_measurement(scd41_dev, &co2_ppm,
+						     &temperature_c, &rh_pct);
+			if (err == ESP_OK) {
+				printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
+				       co2_ppm, temperature_c, rh_pct);
+				fflush(stdout);
+			} else {
+				ESP_LOGE(TAG, "Read measurement failed: %s",
+					 esp_err_to_name(err));
+			}
+		} else {
+			ESP_LOGW(TAG, "Sensor data not ready");
+		}
 
-        vTaskDelay(pdMS_TO_TICKS(5000));
-    }
+		vTaskDelay(pdMS_TO_TICKS(5000));
+	}
 }
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "AuraNode starting");
+	ESP_LOGI(TAG, "AuraNode starting");
 
-    i2c_master_bus_config_t i2c_mst_config = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = SCD41_SDA_GPIO,
-        .scl_io_num = SCD41_SCL_GPIO,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .intr_priority = 0,
-        .trans_queue_depth = 0,
-        .flags = {
-            .enable_internal_pullup = true,
-        },
-    };
+	i2c_master_bus_config_t i2c_mst_config = {
+	    .i2c_port = I2C_NUM_0,
+	    .sda_io_num = SCD41_SDA_GPIO,
+	    .scl_io_num = SCD41_SCL_GPIO,
+	    .clk_source = I2C_CLK_SRC_DEFAULT,
+	    .glitch_ignore_cnt = 7,
+	    .intr_priority = 0,
+	    .trans_queue_depth = 0,
+	    .flags =
+		{
+		    .enable_internal_pullup = true,
+		},
+	};
 
-    i2c_master_bus_handle_t bus_handle;
-    esp_err_t err = i2c_new_master_bus(&i2c_mst_config, &bus_handle);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create I2C bus: %s", esp_err_to_name(err));
-        return;
-    }
+	i2c_master_bus_handle_t bus_handle;
+	esp_err_t err = i2c_new_master_bus(&i2c_mst_config, &bus_handle);
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to create I2C bus: %s",
+			 esp_err_to_name(err));
+		return;
+	}
 
-    i2c_master_dev_handle_t scd41_dev;
-    err = scd41_init(bus_handle, &scd41_dev);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to add SCD41 device: %s", esp_err_to_name(err));
-        i2c_del_master_bus(bus_handle);
-        return;
-    }
+	i2c_master_dev_handle_t scd41_dev;
+	err = scd41_init(bus_handle, &scd41_dev);
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to add SCD41 device: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
 
-    BaseType_t task_created = xTaskCreate(scd41_reader_task,
-                                          "scd41_reader",
-                                          READER_STACK_SIZE,
-                                          scd41_dev,
-                                          READER_PRIORITY,
-                                          NULL);
-    if (task_created != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create reader task");
-        i2c_del_master_bus(bus_handle);
-        return;
-    }
+	BaseType_t task_created =
+	    xTaskCreate(scd41_reader_task, "scd41_reader", READER_STACK_SIZE,
+			scd41_dev, READER_PRIORITY, NULL);
+	if (task_created != pdPASS) {
+		ESP_LOGE(TAG, "Failed to create reader task");
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
 }
