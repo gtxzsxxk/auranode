@@ -14,21 +14,22 @@ from pytest_embedded_qemu.dut import QemuDut
 @pytest.mark.generic
 @idf_parametrize('target', ['supported_targets', 'preview_targets'], indirect=['target'])
 def test_auranode(dut: IdfDut, log_minimum_free_heap_size: Callable[..., None]) -> None:
-    dut.expect('Hello world!')
+    dut.expect('AuraNode starting')
+    dut.expect(r'CO2: \d+ ppm')
     log_minimum_free_heap_size()
 
 
 @pytest.mark.host_test
 @idf_parametrize('target', ['linux'], indirect=['target'])
 def test_auranode_linux(dut: IdfDut) -> None:
-    dut.expect('Hello world!')
+    dut.expect('AuraNode starting')
 
 
 @pytest.mark.host_test
 @pytest.mark.macos
 @idf_parametrize('target', ['linux'], indirect=['target'])
 def test_auranode_macos(dut: IdfDut) -> None:
-    dut.expect('Hello world!')
+    dut.expect('AuraNode starting')
 
 
 def verify_elf_sha256_embedding(app: QemuApp, sha256_reported: str) -> None:
@@ -52,4 +53,4 @@ def test_auranode_host(app: QemuApp, dut: QemuDut) -> None:
     sha256_reported = dut.expect(r'ELF file SHA256:\s+([a-f0-9]+)').group(1).decode('utf-8')
     verify_elf_sha256_embedding(app, sha256_reported)
 
-    dut.expect('Hello world!')
+    dut.expect('AuraNode starting')
