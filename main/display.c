@@ -213,7 +213,7 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	/* The module is a 1.3" SH1106 panel. Use the Winstar variant which
 	 * has a SH1106-specific init sequence (charge pump, DC-DC, VCOM).
 	 */
-	u8g2_Setup_sh1106_i2c_128x64_winstar_f(&u8g2, U8G2_R0, u8x8_byte_hw_i2c,
+	u8g2_Setup_sh1106_i2c_128x64_winstar_f(&u8g2, U8G2_R2, u8x8_byte_hw_i2c,
 					       u8x8_gpio_and_delay);
 	u8g2_InitDisplay(&u8g2);
 
