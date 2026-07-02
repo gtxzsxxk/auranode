@@ -1,52 +1,106 @@
-/*
- * SPDX-FileCopyrightText: 2010-2022 Espressif Systems (Shanghai) CO LTD
- *
- * SPDX-License-Identifier: CC0-1.0
- */
-
 #include <stdio.h>
-#include <inttypes.h>
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_chip_info.h"
-#include "esp_flash.h"
-#include "esp_system.h"
+#include "driver/i2c_master.h"
+#include "esp_log.h"
+#include "scd41.h"
+
+#define TAG "auranode"
+
+#define SCD41_SDA_GPIO 8
+#define SCD41_SCL_GPIO 9
+
+#define READER_STACK_SIZE 4096
+#define READER_PRIORITY   5
+
+static void scd41_reader_task(void *pvParameters)
+{
+    i2c_master_dev_handle_t scd41_dev = (i2c_master_dev_handle_t)pvParameters;
+
+    esp_err_t err = scd41_start_periodic_measurement(scd41_dev);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start periodic measurement: %s", esp_err_to_name(err));
+        vTaskDelete(NULL);
+    }
+
+    /* First sample is available after ~5 seconds. */
+    vTaskDelay(pdMS_TO_TICKS(5000));
+
+    while (1) {
+        bool ready = false;
+        for (int retries = 0; retries < 50 && !ready; retries++) {
+            err = scd41_get_data_ready_status(scd41_dev, &ready);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "Data ready status failed: %s", esp_err_to_name(err));
+                break;
+            }
+            if (!ready) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
+
+        if (ready) {
+            uint16_t co2_ppm;
+            float temperature_c;
+            float rh_pct;
+            err = scd41_read_measurement(scd41_dev, &co2_ppm, &temperature_c, &rh_pct);
+            if (err == ESP_OK) {
+                printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
+                       co2_ppm, temperature_c, rh_pct);
+                fflush(stdout);
+            } else {
+                ESP_LOGE(TAG, "Read measurement failed: %s", esp_err_to_name(err));
+            }
+        } else {
+            ESP_LOGW(TAG, "Sensor data not ready");
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+}
 
 void app_main(void)
 {
-    printf("Hello world!\n");
+    ESP_LOGI(TAG, "AuraNode starting");
 
-    /* Print chip information */
-    esp_chip_info_t chip_info;
-    uint32_t flash_size;
-    esp_chip_info(&chip_info);
-    printf("This is %s chip with %d CPU core(s), %s%s%s%s, ",
-           CONFIG_IDF_TARGET,
-           chip_info.cores,
-           (chip_info.features & CHIP_FEATURE_WIFI_BGN) ? "WiFi/" : "",
-           (chip_info.features & CHIP_FEATURE_BT) ? "BT" : "",
-           (chip_info.features & CHIP_FEATURE_BLE) ? "BLE" : "",
-           (chip_info.features & CHIP_FEATURE_IEEE802154) ? ", 802.15.4 (Zigbee/Thread)" : "");
+    i2c_master_bus_config_t i2c_mst_config = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = SCD41_SDA_GPIO,
+        .scl_io_num = SCD41_SCL_GPIO,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .intr_priority = 0,
+        .trans_queue_depth = 0,
+        .flags = {
+            .enable_internal_pullup = true,
+        },
+    };
 
-    unsigned major_rev = chip_info.revision / 100;
-    unsigned minor_rev = chip_info.revision % 100;
-    printf("silicon revision v%d.%d, ", major_rev, minor_rev);
-    if(esp_flash_get_size(NULL, &flash_size) != ESP_OK) {
-        printf("Get flash size failed");
+    i2c_master_bus_handle_t bus_handle;
+    esp_err_t err = i2c_new_master_bus(&i2c_mst_config, &bus_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create I2C bus: %s", esp_err_to_name(err));
         return;
     }
 
-    printf("%" PRIu32 "MB %s flash\n", flash_size / (uint32_t)(1024 * 1024),
-           (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
-
-    printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
-
-    for (int i = 10; i >= 0; i--) {
-        printf("Restarting in %d seconds...\n", i);
-        vTaskDelay(1000 / portTICK_PERIOD_MS);
+    i2c_master_dev_handle_t scd41_dev;
+    err = scd41_init(bus_handle, &scd41_dev);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to add SCD41 device: %s", esp_err_to_name(err));
+        i2c_del_master_bus(bus_handle);
+        return;
     }
-    printf("Restarting now.\n");
-    fflush(stdout);
-    esp_restart();
+
+    BaseType_t task_created = xTaskCreate(scd41_reader_task,
+                                          "scd41_reader",
+                                          READER_STACK_SIZE,
+                                          scd41_dev,
+                                          READER_PRIORITY,
+                                          NULL);
+    if (task_created != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create reader task");
+        i2c_del_master_bus(bus_handle);
+        return;
+    }
 }
