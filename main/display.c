@@ -138,6 +138,37 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	return ESP_OK;
 }
 
+static air_quality_t evaluate_air_quality(uint16_t co2_ppm)
+{
+	static const uint16_t thresholds[] = {700, 1000, 1500};
+	static const uint16_t hysteresis = 50;
+	static air_quality_t current_quality = AIR_EXCELLENT;
+
+	switch (current_quality) {
+	case AIR_EXCELLENT:
+		if (co2_ppm > thresholds[0] + hysteresis)
+			current_quality = AIR_GOOD;
+		break;
+	case AIR_GOOD:
+		if (co2_ppm > thresholds[1] + hysteresis)
+			current_quality = AIR_FAIR;
+		else if (co2_ppm < thresholds[0] - hysteresis)
+			current_quality = AIR_EXCELLENT;
+		break;
+	case AIR_FAIR:
+		if (co2_ppm > thresholds[2] + hysteresis)
+			current_quality = AIR_POOR;
+		else if (co2_ppm < thresholds[1] - hysteresis)
+			current_quality = AIR_GOOD;
+		break;
+	case AIR_POOR:
+		if (co2_ppm < thresholds[2] - hysteresis)
+			current_quality = AIR_FAIR;
+		break;
+	}
+	return current_quality;
+}
+
 void display_task(void *pvParameters)
 {
 	(void)pvParameters;
