@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The SCD41 I²C driver and 5-second UART reader task are implemented. The OLED home-page design is approved and documented in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`; the OLED driver code is not yet implemented.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The SCD41 I²C driver, 5-second UART reader task, and SH1106 OLED home-page UI are implemented. The OLED home-page design is approved and documented in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
 
 Hardware reference material lives under `docs/`:
 
@@ -96,19 +96,20 @@ The project follows the standard ESP-IDF component layout:
   - `main/CMakeLists.txt` — registers `auranode_main.c`, `scd41.c`, and `display.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c` plus the external `u8g2` component.
   - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9, the `scd41_reader_task`, and the `display_task`.
   - `main/scd41.h` / `main/scd41.c` — SCD41 I²C driver with CRC-8 and data parsing.
-  - `main/display.h` / `main/display.c` — SH1106 OLED driver and home-page UI rendering (design approved, implementation pending).
+  - `main/display.h` / `main/display.c` — SH1106 OLED driver and home-page UI rendering using u8g2; shares the I²C bus with SCD41.
 - `sdkconfig` / `sdkconfig.ci` — Kconfig-generated project configuration.
 - `build/` — generated build artifacts, including `compile_commands.json` and `project_description.json`.
 
 Because `MINIMAL_BUILD` is enabled, any new driver component (e.g., a custom SCD40 or OLED component, or an ESP-IDF component such as `esp_driver_i2c`) must be added to `main/CMakeLists.txt` via `PRIV_REQUIRES` or `REQUIRES`; otherwise it will not be linked into the firmware.
 
-The runtime architecture is a FreeRTOS application started from `app_main()`. The SCD41 reader runs in a dedicated FreeRTOS task that prints CO₂/T/RH to UART every ~5 seconds. Display updates will later run in a separate task or on a timer, using the same I²C master bus to communicate with the OLED module.
+The runtime architecture is a FreeRTOS application started from `app_main()`. The SCD41 reader runs in a dedicated FreeRTOS task that prints CO₂/T/RH to UART every ~5 seconds and notifies the display task on each new sample. The display task renders the home page on a SH1106 OLED using u8g2 over the same I²C master bus.
 
 ## Important notes
 
 - Target chip: **ESP32-C3** (RISC-V, single-core). Do not assume Xtensa features or dual-core APIs.
 - The build directory is already populated from a previous build. Run `idf.py fullclean` if the target or `sdkconfig` changes substantially.
 - The project name in `CMakeLists.txt` is `auranode`.
+- The external `nixy4/u8g2` component (v0.1.4) is missing `esp_driver_gpio` in its `REQUIRES`. After any operation that re-downloads managed components (`idf.py fullclean`, fresh clone, etc.), apply the local patch with `./tools/apply_u8g2_patch.sh` before building.
 
 ## Knowledge base maintenance
 
