@@ -23,3 +23,22 @@ idf.py build
 ```
 
 See `CLAUDE.md` for the full project guidance.
+
+## Code style
+
+AuraNode follows the Linux Kernel Coding Style for C source files. Formatting is enforced by `clang-format` via `pre-commit`.
+
+Install the hook once:
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Lint all files manually:
+
+```bash
+pre-commit run --all-files
+```
+
+The hook will block any commit that introduces unformatted C/H code.

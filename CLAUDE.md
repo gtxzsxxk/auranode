@@ -69,6 +69,17 @@ idf.py menuconfig
 
 Project configuration is stored in `sdkconfig`. Continuous-integration defaults can be placed in `sdkconfig.ci`.
 
+### Code style
+
+C/H files are formatted with `clang-format` using the Linux Kernel Coding Style. Install the pre-commit hook once:
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Run `pre-commit run --all-files` to lint the entire tree, or let the hook run automatically on `git commit`.
+
 ### Clean / full rebuild
 
 ```bash
