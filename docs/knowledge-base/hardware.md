@@ -52,7 +52,16 @@ Commands are 16-bit values sent MSB-first. Arguments are also sent MSB-first and
 
 CRC-8, polynomial `0x31` (x⁸ + x⁵ + x⁴ + 1), init `0xFF`, no reflection, final XOR `0x00`. Computed over each 16-bit word, not the command code.
 
-### Calibration notes
+### Initialization sequence
+
+When starting from a fresh power-up:
+
+1. Wait up to **1000 ms** for the SCD4x to reach idle state.
+2. Send `stop_periodic_measurement` and wait **500 ms** for the command to complete. This ensures the sensor is idle even if periodic measurements were already running.
+3. Send `start_periodic_measurement`.
+4. Poll `get_data_ready_status` every 100 ms; when ready, read 9 bytes with `read_measurement`.
+
+The SparkFun SCD4x Arduino Library uses the same stop-before-start pattern in its `begin()` method.
 
 - **ASC** (automatic self-calibration) is enabled by default. It assumes the sensor sees ~400 ppm CO₂ at least once per week.
 - **FRC** (forced recalibration) performs a one-point calibration against a known reference gas.

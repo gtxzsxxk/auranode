@@ -2,7 +2,7 @@
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD40 sensor and display the values on a 1.3" monochrome OLED screen. At this stage the repository is still the ESP-IDF `hello_world` template: the sensor/display drivers and application logic are not yet implemented.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" monochrome OLED screen. The SCD41 I²C driver and 5-second UART reader task are now implemented; the OLED driver is not yet implemented.
 
 ## Core directory tree
 
@@ -35,16 +35,16 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 
 ### Current state
 
-`app_main()` in `main/auranode_main.c` runs the stock hello-world routine: it prints "Hello world!", dumps chip/flash/heap information, counts down 10 seconds, and calls `esp_restart()`.
+`app_main()` in `main/auranode_main.c` initializes the ESP-IDF I²C master bus on GPIO8 (SDA) and GPIO9 (SCL), creates a FreeRTOS task `scd41_reader_task`, and starts SCD41 periodic measurement. The task reads CO₂, temperature, and humidity every ~5 seconds and prints them to the console UART.
 
 ### Intended runtime
 
-A FreeRTOS application started from `app_main()` will periodically:
+A FreeRTOS application started from `app_main()` periodically:
 
-1. Initialize the ESP-IDF I2C master bus and attach the SCD40 and OLED devices.
-2. Start SCD40 periodic measurement and wait for data-ready.
-3. Read CO₂, temperature, and humidity from the SCD40.
-4. Render the values on the 128×64 OLED display.
+1. Initializes the ESP-IDF I2C master bus and attaches the SCD41 and OLED devices.
+2. Starts SCD41 periodic measurement and waits for data-ready.
+3. Reads CO₂, temperature, and humidity from the SCD41.
+4. Renders the values on the 128×64 OLED display.
 5. Repeat on a timer or in dedicated tasks.
 
 Because `MINIMAL_BUILD` is enabled, every required ESP-IDF component (e.g. `esp_driver_i2c`, `esp_timer`) must be declared explicitly in `main/CMakeLists.txt` via `REQUIRES` or `PRIV_REQUIRES`.

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from an Sensirion SCD40 sensor and display the values on a 1.3" OLED screen. At this stage the repository is still the ESP-IDF `hello_world` template: the drivers and application logic are not yet implemented.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The SCD41 I²C driver and 5-second UART reader task are implemented; the OLED driver is not yet implemented.
 
 Hardware reference material lives under `docs/`:
 
@@ -100,14 +100,15 @@ The project follows the standard ESP-IDF component layout:
 
 - `CMakeLists.txt` — project entry point; imports ESP-IDF and enables minimal build.
 - `main/` — the application component.
-  - `main/CMakeLists.txt` — registers `auranode_main.c` and declares private dependencies (`spi_flash`).
-  - `main/auranode_main.c` — current `app_main()` entry point; will be replaced/extended with AuraNode logic.
+  - `main/CMakeLists.txt` — registers `auranode_main.c` and `scd41.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c`.
+  - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9 and the `scd41_reader_task`.
+  - `main/scd41.h` / `main/scd41.c` — SCD41 I²C driver with CRC-8 and data parsing.
 - `sdkconfig` / `sdkconfig.ci` — Kconfig-generated project configuration.
 - `build/` — generated build artifacts, including `compile_commands.json` and `project_description.json`.
 
 Because `MINIMAL_BUILD` is enabled, any new driver component (e.g., a custom SCD40 or OLED component, or an ESP-IDF component such as `esp_driver_i2c`) must be added to `main/CMakeLists.txt` via `PRIV_REQUIRES` or `REQUIRES`; otherwise it will not be linked into the firmware.
 
-The intended runtime architecture is a FreeRTOS application started from `app_main()`. Sensor reading and display updates should run in FreeRTOS tasks or on a timer, using ESP-IDF's I2C master driver to communicate with the SCD40 and OLED modules.
+The runtime architecture is a FreeRTOS application started from `app_main()`. The SCD41 reader runs in a dedicated FreeRTOS task that prints CO₂/T/RH to UART every ~5 seconds. Display updates will later run in a separate task or on a timer, using the same I²C master bus to communicate with the OLED module.
 
 ## Important notes
 
