@@ -18,7 +18,17 @@ static void scd41_reader_task(void *pvParameters)
 {
     i2c_master_dev_handle_t scd41_dev = (i2c_master_dev_handle_t)pvParameters;
 
-    esp_err_t err = scd41_start_periodic_measurement(scd41_dev);
+    /* Wait for SCD4x power-up (datasheet: up to 1000 ms). */
+    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    /* Stop any periodic measurement that might already be running. */
+    esp_err_t err = scd41_stop_periodic_measurement(scd41_dev);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Stop periodic measurement failed or sensor was idle: %s", esp_err_to_name(err));
+    }
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    err = scd41_start_periodic_measurement(scd41_dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start periodic measurement: %s", esp_err_to_name(err));
         vTaskDelete(NULL);

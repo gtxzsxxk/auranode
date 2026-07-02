@@ -5,6 +5,7 @@
 
 #define SCD41_CMD_START_PERIODIC_MEASUREMENT 0x21B1
 #define SCD41_CMD_READ_MEASUREMENT           0xEC05
+#define SCD41_CMD_STOP_PERIODIC_MEASUREMENT  0x3F86
 #define SCD41_CMD_GET_DATA_READY_STATUS      0xE4B8
 
 static uint8_t scd41_crc8(const uint8_t *data, size_t len)
@@ -50,6 +51,11 @@ esp_err_t scd41_init(i2c_master_bus_handle_t bus_handle, i2c_master_dev_handle_t
 esp_err_t scd41_start_periodic_measurement(i2c_master_dev_handle_t dev)
 {
     return scd41_send_command(dev, SCD41_CMD_START_PERIODIC_MEASUREMENT);
+}
+
+esp_err_t scd41_stop_periodic_measurement(i2c_master_dev_handle_t dev)
+{
+    return scd41_send_command(dev, SCD41_CMD_STOP_PERIODIC_MEASUREMENT);
 }
 
 esp_err_t scd41_get_data_ready_status(i2c_master_dev_handle_t dev, bool *ready)
