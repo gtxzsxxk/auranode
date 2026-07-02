@@ -1,3 +1,4 @@
+#include "display.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -110,6 +111,23 @@ void app_main(void)
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to add SCD41 device: %s",
 			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	err = display_init(bus_handle);
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to init display: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	BaseType_t display_task_created =
+	    xTaskCreate(display_task, "display", DISPLAY_TASK_STACK_SIZE, NULL,
+			DISPLAY_TASK_PRIORITY, &g_display_task_handle);
+	if (display_task_created != pdPASS) {
+		ESP_LOGE(TAG, "Failed to create display task");
 		i2c_del_master_bus(bus_handle);
 		return;
 	}
