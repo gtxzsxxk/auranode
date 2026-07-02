@@ -1,3 +1,4 @@
+#include "display.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -67,6 +68,19 @@ static void scd41_reader_task(void *pvParameters)
 				printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
 				       co2_ppm, temperature_c, rh_pct);
 				fflush(stdout);
+
+				xSemaphoreTake(g_sensor_data_mutex,
+					       portMAX_DELAY);
+				g_sensor_data.co2_ppm = co2_ppm;
+				g_sensor_data.temperature_c = temperature_c;
+				g_sensor_data.rh_pct = rh_pct;
+				g_sensor_data.ready = true;
+				g_sensor_data.updated_at = xTaskGetTickCount();
+				xSemaphoreGive(g_sensor_data_mutex);
+
+				if (g_display_task_handle != NULL) {
+					xTaskNotifyGive(g_display_task_handle);
+				}
 			} else {
 				ESP_LOGE(TAG, "Read measurement failed: %s",
 					 esp_err_to_name(err));
@@ -110,6 +124,23 @@ void app_main(void)
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to add SCD41 device: %s",
 			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	err = display_init(bus_handle);
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to init display: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	BaseType_t display_task_created =
+	    xTaskCreate(display_task, "display", DISPLAY_TASK_STACK_SIZE, NULL,
+			DISPLAY_TASK_PRIORITY, &g_display_task_handle);
+	if (display_task_created != pdPASS) {
+		ESP_LOGE(TAG, "Failed to create display task");
 		i2c_del_master_bus(bus_handle);
 		return;
 	}

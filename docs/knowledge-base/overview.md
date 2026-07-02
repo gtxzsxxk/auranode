@@ -2,7 +2,7 @@
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" monochrome OLED screen. The SCD41 I²C driver and 5-second UART reader task are now implemented. The OLED home-page design has been approved; implementation is tracked in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. It is intended to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" monochrome OLED screen. The SCD41 I²C driver, 5-second UART reader task, and SH1106 OLED home-page UI are implemented. The OLED home-page design is documented in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
 
 ## Core directory tree
 
@@ -17,9 +17,13 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 ├── build/                      # Generated build artifacts
 │   └── project_description.json
 ├── main/                       # Application component
-│   ├── CMakeLists.txt          # Registers auranode_main.c; PRIV_REQUIRES spi_flash
-│   └── auranode_main.c         # Current app_main() entry point
-└── docs/                       # Reference material and this knowledge base
+│   ├── CMakeLists.txt          # Registers auranode_main.c, scd41.c, display.c; REQUIRES esp_driver_i2c and nixy4__u8g2
+│   ├── auranode_main.c         # app_main() entry point; creates I2C bus, SCD41 reader task, and display task
+│   ├── scd41.h / scd41.c       # SCD41 I2C driver
+│   ├── display.h / display.c   # SH1106 OLED driver and home-page renderer
+│   └── *.xbm                   # Home page icon bitmaps (WiFi, battery, thermometer, droplet, faces)
+└── patches/                    # Local patches for managed components
+    └── nixy4__u8g2-esp_driver_gpio.patch  # Fix missing esp_driver_gpio requirement in nixy4/u8g2 v0.1.4
     ├── SCD40模块资料/
     │   ├── SCD40_SCD41_Datasheet.pdf
     │   └── SparkFun_SCD4x_Arduino_Library.rar
@@ -35,19 +39,14 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 
 ### Current state
 
-`app_main()` in `main/auranode_main.c` initializes the ESP-IDF I²C master bus on GPIO8 (SDA) and GPIO9 (SCL), creates a FreeRTOS task `scd41_reader_task`, and starts SCD41 periodic measurement. The task reads CO₂, temperature, and humidity every ~5 seconds and prints them to the console UART.
+`app_main()` in `main/auranode_main.c` initializes the ESP-IDF I²C master bus on GPIO8 (SDA) and GPIO9 (SCL), adds the SCD41 and OLED devices, and creates two FreeRTOS tasks:
 
-### Intended runtime
+- `scd41_reader_task` starts SCD41 periodic measurement, reads CO₂/temperature/humidity every ~5 seconds, prints them to UART, and copies them into a mutex-protected `sensor_data_t` shared with the display task.
+- `display_task` waits for task notifications from the reader task and renders the home page on a 128×64 SH1106 OLED using u8g2.
 
-A FreeRTOS application started from `app_main()` periodically:
+The home page shows the large CO₂ value with a boxed comfort label (EXCELLENT/GOOD/FAIR/POOR), an emoticon face, temperature and humidity with icons, fixed WiFi and charging-battery status icons, and a four-page indicator. Comfort transitions use a 50 ppm hysteresis band around the 700/1000/1500 ppm thresholds.
 
-1. Initializes the ESP-IDF I2C master bus and attaches the SCD41 and OLED devices.
-2. Starts SCD41 periodic measurement and waits for data-ready.
-3. Reads CO₂, temperature, and humidity from the SCD41.
-4. Renders the values on the 128×64 OLED display.
-5. Repeat on a timer or in dedicated tasks.
-
-Because `MINIMAL_BUILD` is enabled, every required ESP-IDF component (e.g. `esp_driver_i2c`, `esp_timer`) must be declared explicitly in `main/CMakeLists.txt` via `REQUIRES` or `PRIV_REQUIRES`.
+Because `MINIMAL_BUILD` is enabled, every required ESP-IDF component (e.g. `esp_driver_i2c`, `esp_driver_gpio`) and the external `nixy4__u8g2` component must be declared explicitly in `main/CMakeLists.txt` via `REQUIRES` or `PRIV_REQUIRES`. After re-downloading managed components, run `./tools/apply_u8g2_patch.sh` to fix the missing `esp_driver_gpio` requirement in `nixy4/u8g2` v0.1.4.
 
 ## Build quick reference
 
