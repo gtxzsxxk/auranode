@@ -30,3 +30,6 @@ __pycache__/
 
 # Superpowers visual companion
 .superpowers/
+
+# Superpowers specs/plans (local working docs)
+docs/superpowers/
