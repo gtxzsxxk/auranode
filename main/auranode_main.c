@@ -75,7 +75,6 @@ static void scd41_reader_task(void *pvParameters)
 				g_sensor_data.temperature_c = temperature_c;
 				g_sensor_data.rh_pct = rh_pct;
 				g_sensor_data.ready = true;
-				g_sensor_data.updated_at = xTaskGetTickCount();
 				xSemaphoreGive(g_sensor_data_mutex);
 
 				if (g_display_task_handle != NULL) {
@@ -150,6 +149,10 @@ void app_main(void)
 			scd41_dev, READER_PRIORITY, NULL);
 	if (task_created != pdPASS) {
 		ESP_LOGE(TAG, "Failed to create reader task");
+		if (g_display_task_handle != NULL) {
+			vTaskDelete(g_display_task_handle);
+			g_display_task_handle = NULL;
+		}
 		i2c_del_master_bus(bus_handle);
 		return;
 	}

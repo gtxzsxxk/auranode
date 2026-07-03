@@ -193,6 +193,7 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 		ESP_LOGW(TAG, "Both 0x3C and 0x3D responded; using 0x3C");
 	} else if (!found_3c && !found_3d) {
 		ESP_LOGE(TAG, "No OLED detected at 0x3C or 0x3D");
+		return ESP_ERR_NOT_FOUND;
 	}
 
 	i2c_device_config_t dev_cfg = {
@@ -227,6 +228,8 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	g_sensor_data_mutex = xSemaphoreCreateMutex();
 	if (g_sensor_data_mutex == NULL) {
 		ESP_LOGE(TAG, "Failed to create sensor data mutex");
+		i2c_master_bus_rm_device(oled_dev_handle);
+		oled_dev_handle = NULL;
 		return ESP_ERR_NO_MEM;
 	}
 
@@ -309,21 +312,32 @@ static void render_home_page(const sensor_data_t *data)
 		snprintf(buf, sizeof(buf), "--");
 	}
 	u8g2_uint_t co2_w = u8g2_GetStrWidth(&u8g2, buf);
-	u8g2_DrawStr(&u8g2, 124 - ppm_w - 6 - co2_w, 40, buf);
+	int co2_x = 124 - (int)ppm_w - 6 - (int)co2_w;
+	if (co2_x < 0)
+		co2_x = 0;
+	u8g2_DrawStr(&u8g2, co2_x, 40, buf);
 
 	/* Temperature and humidity at the bottom. */
 	u8g2_SetFont(&u8g2, FONT_MEDIUM);
 
 	u8g2_DrawXBM(&u8g2, 4, 48, thermometer_icon_width,
 		     thermometer_icon_height, thermometer_icon_bits);
-	snprintf(buf, sizeof(buf), "%.1f'C", data->temperature_c);
+	if (data->ready)
+		snprintf(buf, sizeof(buf), "%.1f'C", data->temperature_c);
+	else
+		snprintf(buf, sizeof(buf), "--'C");
 	u8g2_DrawStr(&u8g2, 18, 61, buf);
 
-	snprintf(buf, sizeof(buf), "%.0f%%", data->rh_pct);
+	if (data->ready)
+		snprintf(buf, sizeof(buf), "%.0f%%", data->rh_pct);
+	else
+		snprintf(buf, sizeof(buf), "--%%");
 	u8g2_uint_t rh_w = u8g2_GetStrWidth(&u8g2, buf);
-	u8g2_DrawXBM(&u8g2, 124 - rh_w - 4 - droplet_icon_width, 48,
-		     droplet_icon_width, droplet_icon_height,
-		     droplet_icon_bits);
+	int droplet_x = 124 - (int)rh_w - 4 - (int)droplet_icon_width;
+	if (droplet_x < 0)
+		droplet_x = 0;
+	u8g2_DrawXBM(&u8g2, droplet_x, 48, droplet_icon_width,
+		     droplet_icon_height, droplet_icon_bits);
 	u8g2_DrawStr(&u8g2, 124 - rh_w, 61, buf);
 
 	u8g2_SendBuffer(&u8g2);

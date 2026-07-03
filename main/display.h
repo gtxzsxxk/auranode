@@ -27,7 +27,6 @@ typedef struct {
 	float temperature_c;
 	float rh_pct;
 	bool ready;
-	TickType_t updated_at;
 } sensor_data_t;
 
 /* Shared state. Defined in display.c. */
