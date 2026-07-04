@@ -57,16 +57,6 @@ static void update_last_success(void)
 	xSemaphoreGive(s_state_mutex);
 }
 
-static uint32_t get_last_success_ms(void)
-{
-	uint32_t ms;
-
-	xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-	ms = s_public_state.last_success_ms;
-	xSemaphoreGive(s_state_mutex);
-	return ms;
-}
-
 static bool sta_has_ip(void)
 {
 	bool connected;
@@ -288,6 +278,7 @@ void uplink_task_start(const auranode_config_t *cfg)
 
 	BaseType_t created = xTaskCreate(uplink_loop, "uplink", TASK_STACK_SIZE,
 					 NULL, TASK_PRIORITY, &s_task_handle);
+	(void)created;
 	configASSERT(created == pdPASS);
 }
 

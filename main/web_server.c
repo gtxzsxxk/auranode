@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include "ctype.h"
+#include "display.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -8,37 +9,13 @@
 #include "stdlib.h"
 #include "string.h"
 #include "system_commands.h"
+#include "wifi_manager.h"
 
 #define TAG	      "web_server"
-#define POST_BUF_SIZE 256
+#define POST_BUF_SIZE 1024
 
-static const char *s_form_html =
-    "<!DOCTYPE html>"
-    "<html><head><meta charset=\"UTF-8\">"
-    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    "<title>AuraNode Setup</title></head><body>"
-    "<h2>AuraNode WiFi Setup</h2>"
-    "<form action=\"/config\" method=\"POST\" "
-    "onsubmit=\"document.getElementById('msg').textContent='Saving...'\">"
-    "<p>SSID:<br>"
-    "<input list=\"ssids\" name=\"ssid\" id=\"ssid\" required "
-    "autocomplete=\"off\">"
-    "<datalist id=\"ssids\"></datalist></p>"
-    "<p>Password:<br><input type=\"password\" name=\"pass\"></p>"
-    "<p><input type=\"submit\" value=\"Save & Reboot\"></p>"
-    "</form>"
-    "<p id=\"msg\"></p>"
-    "<script>"
-    "fetch('/api/scan').then(r=>r.json()).then(data=>{"
-    "const dl=document.getElementById('ssids');"
-    "data.forEach(ap=>{const "
-    "o=document.createElement('option');o.value=ap.ssid;dl.appendChild(o);});"
-    "document.getElementById('msg').textContent='Found '+data.length+' "
-    "networks';"
-    "}).catch(e=>{document.getElementById('msg').textContent='Scan failed: "
-    "'+e;});"
-    "</script>"
-    "</body></html>";
+extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
 
 static const char *s_saved_html =
     "<!DOCTYPE html>"
@@ -99,24 +76,22 @@ static bool parse_form_field(const char *body, const char *key, char *out,
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
 	httpd_resp_set_type(req, "text/html");
-	return httpd_resp_send(req, s_form_html, HTTPD_RESP_USE_STRLEN);
+	httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+	return httpd_resp_send(req, (const char *)index_html_gz_start,
+			       index_html_gz_end - index_html_gz_start);
 }
 
-static esp_err_t config_post_handler(httpd_req_t *req)
+static esp_err_t read_post_body(httpd_req_t *req, char *buf, size_t buf_size)
 {
-	char buf[POST_BUF_SIZE + 1];
 	int ret;
-	auranode_config_t cfg;
-	char ssid[WIFI_SSID_LEN];
-	char pass[WIFI_PASS_LEN];
 
-	if (req->content_len > POST_BUF_SIZE) {
+	if (req->content_len > buf_size - 1) {
 		httpd_resp_send_err(req, HTTPD_414_URI_TOO_LONG,
 				    "Request too large");
 		return ESP_FAIL;
 	}
 
-	ret = httpd_req_recv(req, buf, MIN(req->content_len, POST_BUF_SIZE));
+	ret = httpd_req_recv(req, buf, MIN(req->content_len, buf_size - 1));
 	if (ret <= 0) {
 		ESP_LOGE(TAG, "Failed to receive POST body");
 		httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
@@ -124,49 +99,87 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 		return ESP_FAIL;
 	}
 	buf[ret] = '\0';
-	ESP_LOGI(TAG, "Config POST body: %s", buf);
+	return ESP_OK;
+}
 
-	if (!parse_form_field(buf, "ssid", ssid, sizeof(ssid))) {
-		httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing ssid");
-		return ESP_FAIL;
+static void update_config_from_body(auranode_config_t *cfg, const char *body)
+{
+	char tmp[128];
+
+	if (parse_form_field(body, "device_name", tmp, sizeof(tmp)))
+		strlcpy(cfg->device_name, tmp, sizeof(cfg->device_name));
+
+	if (parse_form_field(body, "wifi_ssid", tmp, sizeof(tmp)))
+		strlcpy(cfg->wifi_ssid, tmp, sizeof(cfg->wifi_ssid));
+
+	if (parse_form_field(body, "wifi_pass", tmp, sizeof(tmp)))
+		strlcpy(cfg->wifi_pass, tmp, sizeof(cfg->wifi_pass));
+
+	if (parse_form_field(body, "uplink_mode", tmp, sizeof(tmp)))
+		strlcpy(cfg->uplink_mode, tmp, sizeof(cfg->uplink_mode));
+
+	if (parse_form_field(body, "uplink_interval_s", tmp, sizeof(tmp))) {
+		unsigned long val = strtoul(tmp, NULL, 10);
+
+		if (val > 0 && val <= 3600)
+			cfg->uplink_interval_s = (uint16_t)val;
 	}
 
-	if (ssid[0] == '\0') {
+	if (parse_form_field(body, "tb_host", tmp, sizeof(tmp)))
+		strlcpy(cfg->tb_host, tmp, sizeof(cfg->tb_host));
+
+	if (parse_form_field(body, "tb_token", tmp, sizeof(tmp)))
+		strlcpy(cfg->tb_token, tmp, sizeof(cfg->tb_token));
+
+	if (parse_form_field(body, "mqtt_host", tmp, sizeof(tmp)))
+		strlcpy(cfg->mqtt_host, tmp, sizeof(cfg->mqtt_host));
+
+	if (parse_form_field(body, "mqtt_port", tmp, sizeof(tmp))) {
+		unsigned long val = strtoul(tmp, NULL, 10);
+
+		if (val > 0 && val <= 65535)
+			cfg->mqtt_port = (uint16_t)val;
+	}
+
+	if (parse_form_field(body, "mqtt_user", tmp, sizeof(tmp)))
+		strlcpy(cfg->mqtt_user, tmp, sizeof(cfg->mqtt_user));
+
+	if (parse_form_field(body, "mqtt_pass", tmp, sizeof(tmp)))
+		strlcpy(cfg->mqtt_pass, tmp, sizeof(cfg->mqtt_pass));
+
+	if (parse_form_field(body, "mqtt_topic", tmp, sizeof(tmp)))
+		strlcpy(cfg->mqtt_topic, tmp, sizeof(cfg->mqtt_topic));
+}
+
+static esp_err_t config_post_handler(httpd_req_t *req)
+{
+	char buf[POST_BUF_SIZE + 1];
+	auranode_config_t cfg;
+	char ssid[WIFI_SSID_LEN];
+
+	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
+		return ESP_FAIL;
+
+	ESP_LOGI(TAG, "Config POST body: %s", buf);
+
+	if (!parse_form_field(buf, "ssid", ssid, sizeof(ssid)) ||
+	    ssid[0] == '\0') {
 		httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
 				    "SSID cannot be empty");
 		return ESP_FAIL;
 	}
 
-	(void)parse_form_field(buf, "pass", pass, sizeof(pass));
-
-	esp_err_t cfg_err = nvs_config_load(&cfg);
-	if (cfg_err != ESP_OK) {
-		ESP_LOGW(TAG, "nvs_config_load failed: %s, using defaults",
-			 esp_err_to_name(cfg_err));
+	if (nvs_config_load(&cfg) != ESP_OK)
 		nvs_config_load_default(&cfg);
-	}
 
 	strlcpy(cfg.wifi_ssid, ssid, sizeof(cfg.wifi_ssid));
-	strlcpy(cfg.wifi_pass, pass, sizeof(cfg.wifi_pass));
+	(void)parse_form_field(buf, "pass", cfg.wifi_pass,
+			       sizeof(cfg.wifi_pass));
 
-	cfg_err = nvs_config_save(&cfg);
-	if (cfg_err != ESP_OK) {
-		char err_body[384];
-		const char *err_name = esp_err_to_name(cfg_err);
-
-		ESP_LOGE(TAG, "nvs_config_save failed: %s", err_name);
-		httpd_resp_set_status(req, "500 Internal Server Error");
-		httpd_resp_set_type(req, "text/html");
-		snprintf(err_body, sizeof(err_body),
-			 "<!DOCTYPE html>"
-			 "<html><head><meta charset=\"UTF-8\">"
-			 "<title>AuraNode Setup</title></head><body>"
-			 "<h2>Failed to save config</h2>"
-			 "<p>NVS error: %s</p>"
-			 "<p><a href=\"/\">Go back</a></p>"
-			 "</body></html>",
-			 err_name);
-		return httpd_resp_send(req, err_body, HTTPD_RESP_USE_STRLEN);
+	if (nvs_config_save(&cfg) != ESP_OK) {
+		httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+				    "Failed to save config");
+		return ESP_FAIL;
 	}
 
 	ESP_LOGI(TAG, "Saved WiFi credentials for SSID: %s", cfg.wifi_ssid);
@@ -174,6 +187,105 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 
 	httpd_resp_set_type(req, "text/html");
 	return httpd_resp_send(req, s_saved_html, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t api_config_post_handler(httpd_req_t *req)
+{
+	char buf[POST_BUF_SIZE + 1];
+	auranode_config_t cfg;
+
+	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
+		return ESP_FAIL;
+
+	ESP_LOGI(TAG, "API config POST body: %s", buf);
+
+	if (nvs_config_load(&cfg) != ESP_OK)
+		nvs_config_load_default(&cfg);
+
+	update_config_from_body(&cfg, buf);
+
+	if (nvs_config_save(&cfg) != ESP_OK) {
+		httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+				    "Failed to save config");
+		return ESP_FAIL;
+	}
+
+	ESP_LOGI(TAG, "Saved configuration");
+	system_commands_reboot_delay_ms(1000);
+
+	return httpd_resp_sendstr(req, "Saved");
+}
+
+static esp_err_t data_get_handler(httpd_req_t *req)
+{
+	sensor_data_t data;
+	char json[128];
+
+	xSemaphoreTake(g_sensor_data_mutex, portMAX_DELAY);
+	data = g_sensor_data;
+	xSemaphoreGive(g_sensor_data_mutex);
+
+	snprintf(json, sizeof(json),
+		 "{\"co2_ppm\":%u,\"temperature_c\":%.1f,\"rh_pct\":%.1f,"
+		 "\"ready\":%s}",
+		 data.co2_ppm, data.temperature_c, data.rh_pct,
+		 data.ready ? "true" : "false");
+
+	httpd_resp_set_type(req, "application/json");
+	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t network_get_handler(httpd_req_t *req)
+{
+	network_state_t net;
+	const char *mode;
+	char json[256];
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	net = g_network_state;
+	xSemaphoreGive(g_network_state_mutex);
+
+	if (net.ap_active && net.sta_connected)
+		mode = "APSTA";
+	else if (net.ap_active)
+		mode = "AP";
+	else if (net.sta_connected)
+		mode = "STA";
+	else
+		mode = "OFF";
+
+	net.rssi = wifi_manager_get_rssi();
+
+	snprintf(json, sizeof(json),
+		 "{\"mode\":\"%s\",\"ap_ssid\":\"%s\",\"sta_ssid\":\"%s\","
+		 "\"sta_ip\":\"%s\",\"rssi\":%d,\"ap_client_count\":%u,"
+		 "\"hostname\":\"%s\"}",
+		 mode, net.ap_ssid, net.sta_ssid, net.sta_ip, net.rssi,
+		 net.ap_client_count, net.ap_ssid);
+
+	httpd_resp_set_type(req, "application/json");
+	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t config_get_handler(httpd_req_t *req)
+{
+	auranode_config_t cfg;
+	char json[768];
+
+	if (nvs_config_load(&cfg) != ESP_OK)
+		nvs_config_load_default(&cfg);
+
+	snprintf(json, sizeof(json),
+		 "{\"device_name\":\"%s\",\"wifi_ssid\":\"%s\",\"uplink_mode\":"
+		 "\"%s\",\"uplink_interval_s\":%u,\"tb_host\":\"%s\",\"tb_"
+		 "token\":\"%s\",\"mqtt_host\":\"%s\",\"mqtt_port\":%u,\"mqtt_"
+		 "user\":\"%s\",\"mqtt_topic\":\"%s\"}",
+		 cfg.device_name, cfg.wifi_ssid, cfg.uplink_mode,
+		 cfg.uplink_interval_s, cfg.tb_host, cfg.tb_token,
+		 cfg.mqtt_host, cfg.mqtt_port, cfg.mqtt_user, cfg.mqtt_topic);
+
+	httpd_resp_set_type(req, "application/json");
+	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t scan_get_handler(httpd_req_t *req)
@@ -230,6 +342,20 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 	return ESP_OK;
 }
 
+static esp_err_t reset_post_handler(httpd_req_t *req)
+{
+	(void)req;
+	system_commands_factory_reset();
+	return httpd_resp_sendstr(req, "Resetting");
+}
+
+static esp_err_t reboot_post_handler(httpd_req_t *req)
+{
+	(void)req;
+	system_commands_reboot_delay_ms(1000);
+	return httpd_resp_sendstr(req, "Rebooting");
+}
+
 esp_err_t web_server_start(void)
 {
 	httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -261,6 +387,38 @@ esp_err_t web_server_start(void)
 	};
 	httpd_register_uri_handler(server, &config_uri);
 
+	httpd_uri_t api_data_uri = {
+	    .uri = "/api/data",
+	    .method = HTTP_GET,
+	    .handler = data_get_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &api_data_uri);
+
+	httpd_uri_t api_network_uri = {
+	    .uri = "/api/network",
+	    .method = HTTP_GET,
+	    .handler = network_get_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &api_network_uri);
+
+	httpd_uri_t api_config_uri = {
+	    .uri = "/api/config",
+	    .method = HTTP_GET,
+	    .handler = config_get_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &api_config_uri);
+
+	httpd_uri_t api_config_post_uri = {
+	    .uri = "/api/config",
+	    .method = HTTP_POST,
+	    .handler = api_config_post_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &api_config_post_uri);
+
 	httpd_uri_t scan_uri = {
 	    .uri = "/api/scan",
 	    .method = HTTP_GET,
@@ -268,6 +426,22 @@ esp_err_t web_server_start(void)
 	    .user_ctx = NULL,
 	};
 	httpd_register_uri_handler(server, &scan_uri);
+
+	httpd_uri_t reset_uri = {
+	    .uri = "/api/reset",
+	    .method = HTTP_POST,
+	    .handler = reset_post_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &reset_uri);
+
+	httpd_uri_t reboot_uri = {
+	    .uri = "/api/reboot",
+	    .method = HTTP_POST,
+	    .handler = reboot_post_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &reboot_uri);
 
 	ESP_LOGI(TAG, "HTTP server started on port %d", config.server_port);
 	return ESP_OK;

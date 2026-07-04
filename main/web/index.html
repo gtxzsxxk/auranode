@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AuraNode</title><style>
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#111;color:#eee}
+h1{margin:0 0 16px;font-size:20px}
+.card{background:#222;border-radius:12px;padding:16px;margin-bottom:12px}
+h2{margin:0 0 12px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metric{text-align:center}
+.metric .v{font-size:28px;font-weight:bold}
+.metric .l{font-size:12px;color:#aaa}
+.row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #333}
+.row:last-child{border-bottom:none}
+label{display:block;margin:8px 0 4px;font-size:12px;color:#aaa}
+input,select{width:100%;padding:8px;background:#333;border:1px solid #444;color:#eee;border-radius:6px;box-sizing:border-box}
+button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;border-radius:6px;color:#fff;font-weight:bold}
+.danger{background:#ff453a}
+#msg{margin-top:8px;font-size:12px;color:#aaa}
+</style></head><body>
+<h1>AuraNode <span id="host" style="font-size:12px;color:#aaa"></span></h1>
+<div class="card"><h2>Dashboard</h2><div class="grid">
+<div class="metric"><div class="v" id="co2">--</div><div class="l">CO₂ ppm</div></div>
+<div class="metric"><div class="v" id="temp">--</div><div class="l">°C</div></div>
+<div class="metric"><div class="v" id="rh">--</div><div class="l">%RH</div></div>
+</div></div>
+<div class="card"><h2>Network</h2>
+<div class="row"><span>Mode</span><span id="mode">--</span></div>
+<div class="row"><span>AP</span><span id="ap">--</span></div>
+<div class="row"><span>STA</span><span id="sta">--</span></div>
+<div class="row"><span>IP</span><span id="ip">--</span></div>
+<div class="row"><span>RSSI</span><span id="rssi">--</span></div>
+</div>
+<div class="card"><h2>Settings</h2>
+<form id="cfg">
+<label>Device name<input name="device_name" id="device_name"></label>
+<label>WiFi SSID<input list="ssids" name="wifi_ssid" id="wifi_ssid"></label>
+<datalist id="ssids"></datalist>
+<label>WiFi password<input type="password" name="wifi_pass" id="wifi_pass"></label>
+<label>Uplink mode<select name="uplink_mode" id="uplink_mode"><option value="none">Off</option><option value="thingsboard">ThingsBoard</option><option value="mqtt">MQTT</option></select></label>
+<div id="tb_fields">
+<label>ThingsBoard host<input name="tb_host" id="tb_host"></label>
+<label>ThingsBoard token<input name="tb_token" id="tb_token"></label>
+</div>
+<div id="mqtt_fields" style="display:none">
+<label>MQTT host<input name="mqtt_host" id="mqtt_host"></label>
+<label>MQTT port<input name="mqtt_port" id="mqtt_port" type="number"></label>
+<label>MQTT user<input name="mqtt_user" id="mqtt_user"></label>
+<label>MQTT password<input type="password" name="mqtt_pass" id="mqtt_pass"></label>
+<label>MQTT topic<input name="mqtt_topic" id="mqtt_topic"></label>
+</div>
+<label>Interval (s)<input name="uplink_interval_s" id="uplink_interval_s" type="number"></label>
+<button type="submit">Save & Reboot</button>
+</form>
+<button class="danger" onclick="reboot()">Reboot</button>
+<button class="danger" onclick="factoryReset()">Factory Reset</button>
+<div id="msg"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+async function refresh(){
+  try{
+    const d=await fetch('/api/data').then(r=>r.json());
+    $('co2').textContent=d.ready?d.co2_ppm:'--';
+    $('temp').textContent=d.ready?d.temperature_c.toFixed(1):'--';
+    $('rh').textContent=d.ready?d.rh_pct.toFixed(0):'--';
+    const n=await fetch('/api/network').then(r=>r.json());
+    $('host').textContent=n.hostname||'';
+    $('mode').textContent=n.mode||'--';
+    $('ap').textContent=n.ap_ssid||'N/A';
+    $('sta').textContent=n.sta_ssid||'N/A';
+    $('ip').textContent=n.sta_ip||'--';
+    $('rssi').textContent=n.rssi?n.rssi+' dBm':'--';
+  }catch(e){$('msg').textContent='Refresh failed: '+e;}
+}
+async function loadCfg(){
+  try{
+    const c=await fetch('/api/config').then(r=>r.json());
+    for(const k in c){const el=$(k);if(el)el.value=c[k];}
+    toggleFields();
+  }catch(e){$('msg').textContent='Load config failed: '+e;}
+}
+function toggleFields(){
+  const m=$('uplink_mode').value;
+  $('tb_fields').style.display=m==='thingsboard'?'block':'none';
+  $('mqtt_fields').style.display=m==='mqtt'?'block':'none';
+}
+$('uplink_mode').onchange=toggleFields;
+$('cfg').onsubmit=async e=>{
+  e.preventDefault();
+  $('msg').textContent='Saving...';
+  const fd=new FormData(e.target);
+  try{
+    const r=await fetch('/api/config',{method:'POST',body:fd});
+    const t=await r.text();
+    $('msg').textContent=r.ok?'Saved, rebooting...':t;
+  }catch(err){$('msg').textContent='Save failed: '+err;}
+};
+async function scan(){
+  try{
+    const list=await fetch('/api/scan').then(r=>r.json());
+    const dl=$('ssids');
+    dl.innerHTML='';
+    list.forEach(ap=>{const o=document.createElement('option');o.value=ap.ssid;dl.appendChild(o);});
+  }catch(e){console.error('scan failed',e);}
+}
+async function reboot(){if(confirm('Reboot?')){await fetch('/api/reboot',{method:'POST'});$('msg').textContent='Rebooting...';}}
+async function factoryReset(){if(confirm('Erase all settings?')){await fetch('/api/reset',{method:'POST'});$('msg').textContent='Resetting...';}}
+refresh();loadCfg();scan();
+setInterval(refresh,5000);
+</script>
+</body></html>
