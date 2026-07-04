@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
+#include "wifi_manager.h"
 
 #define TAG		       "lifecycle"
 #define BOOT_CONFIG_TIMEOUT_MS (3 * 60 * 1000)
@@ -27,14 +28,23 @@ static void notify_display(void)
 static void phase_timer_callback(void *arg)
 {
 	(void)arg;
-	ESP_LOGI(TAG, "3-minute timer expired, clients=%u", s_ap_client_count);
 
 	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
 	s_phase_timer_expired = true;
-	if (s_ap_client_count == 0 && g_phase == PHASE_BOOT_CONFIG) {
+
+	bool sta_connected = wifi_manager_is_sta_connected();
+
+	if (g_phase == PHASE_BOOT_CONFIG) {
+		if (s_ap_client_count == 0 && !sta_connected) {
+			ESP_LOGI(TAG, "3-minute timeout, no clients and no "
+				      "STA; stopping AP+STA");
+			wifi_manager_stop_ap();
+			wifi_manager_stop_sta();
+		}
 		g_phase = PHASE_NORMAL_RUN;
 		notify_display();
 	}
+
 	xSemaphoreGive(g_phase_mutex);
 }
 
@@ -76,10 +86,15 @@ void lifecycle_set_ap_client_count(uint8_t count)
 {
 	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
 	s_ap_client_count = count;
+
 	if (s_ap_client_count == 0 && s_phase_timer_expired &&
 	    g_phase == PHASE_BOOT_CONFIG) {
+		ESP_LOGI(TAG,
+			 "Boot-config ended with no AP clients; stopping AP");
 		g_phase = PHASE_NORMAL_RUN;
+		wifi_manager_stop_ap();
 		notify_display();
 	}
+
 	xSemaphoreGive(g_phase_mutex);
 }
