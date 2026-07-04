@@ -16,8 +16,7 @@ typedef enum {
 } display_page_t;
 
 void display_pages_render(display_page_t page, lifecycle_phase_t phase,
-			  const sensor_data_t *sensor,
-			  const network_state_t *net);
+			  const sensor_data_t *sensor, network_state_t *net);
 
 display_page_t display_pages_next(lifecycle_phase_t phase,
 				  display_page_t current);

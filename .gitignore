@@ -33,3 +33,6 @@ __pycache__/
 
 # Superpowers specs/plans (local working docs)
 docs/superpowers/
+
+# Generated build-time config
+main/config/generated_config.h

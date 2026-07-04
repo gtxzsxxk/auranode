@@ -1,9 +1,116 @@
 #include "wifi_manager.h"
 
+#include "config/generated_config.h"
+#include "esp_efuse.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
+#include "lifecycle.h"
+#include "lwip/ip4_addr.h"
+#include "mdns_manager.h"
+#include "nvs_flash.h"
 #include "string.h"
+
+#define TAG "wifi_manager"
+
+static esp_netif_t *s_ap_netif;
+static esp_netif_t *s_sta_netif;
 
 network_state_t g_network_state;
 SemaphoreHandle_t g_network_state_mutex;
+
+static void build_ap_ssid(char *out, size_t len)
+{
+	uint8_t mac[6];
+
+	ESP_ERROR_CHECK(esp_efuse_mac_get_default(mac));
+	snprintf(out, len, "auranode-%02X%02X", mac[4], mac[5]);
+}
+
+static void update_ap_client_count(int delta)
+{
+	uint8_t old;
+	uint8_t count;
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	old = g_network_state.ap_client_count;
+	if (delta > 0) {
+		g_network_state.ap_client_count++;
+	} else if (g_network_state.ap_client_count > 0) {
+		g_network_state.ap_client_count--;
+	}
+	count = g_network_state.ap_client_count;
+	xSemaphoreGive(g_network_state_mutex);
+
+	lifecycle_set_ap_client_count(count);
+	ESP_LOGI(TAG, "AP clients %u -> %u", old, count);
+}
+
+static void wifi_event_handler(void *arg, esp_event_base_t event_base,
+			       int32_t event_id, void *event_data)
+{
+	(void)arg;
+	(void)event_data;
+
+	if (event_base == WIFI_EVENT) {
+		switch (event_id) {
+		case WIFI_EVENT_AP_STACONNECTED:
+			update_ap_client_count(1);
+			break;
+		case WIFI_EVENT_AP_STADISCONNECTED:
+			update_ap_client_count(-1);
+			break;
+		case WIFI_EVENT_STA_DISCONNECTED:
+			xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+			g_network_state.sta_connected = false;
+			g_network_state.sta_ip[0] = '\0';
+			g_network_state.rssi = 0;
+			xSemaphoreGive(g_network_state_mutex);
+			break;
+		default:
+			break;
+		}
+	} else if (event_base == IP_EVENT) {
+		switch (event_id) {
+		case IP_EVENT_ASSIGNED_IP_TO_CLIENT: {
+			xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+			(void)mdns_manager_start(g_network_state.ap_ssid);
+			if (!g_network_state.sta_connected) {
+				snprintf(g_network_state.sta_ip,
+					 sizeof(g_network_state.sta_ip),
+					 "192.168.4.1");
+			}
+			xSemaphoreGive(g_network_state_mutex);
+			break;
+		}
+		case IP_EVENT_STA_GOT_IP: {
+			ip_event_got_ip_t *event =
+			    (ip_event_got_ip_t *)event_data;
+
+			xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+			snprintf(g_network_state.sta_ip,
+				 sizeof(g_network_state.sta_ip), IPSTR,
+				 IP2STR(&event->ip_info.ip));
+			g_network_state.sta_connected = true;
+			(void)mdns_manager_start(g_network_state.ap_ssid);
+			xSemaphoreGive(g_network_state_mutex);
+			ESP_LOGI(TAG, "STA got IP: %s", g_network_state.sta_ip);
+			break;
+		}
+		case IP_EVENT_STA_LOST_IP:
+			xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+			g_network_state.sta_connected = false;
+			g_network_state.sta_ip[0] = '\0';
+			g_network_state.rssi = 0;
+			xSemaphoreGive(g_network_state_mutex);
+			break;
+		default:
+			break;
+		}
+	}
+}
 
 esp_err_t wifi_manager_init(void)
 {
@@ -11,10 +118,64 @@ esp_err_t wifi_manager_init(void)
 	configASSERT(g_network_state_mutex != NULL);
 
 	memset(&g_network_state, 0, sizeof(g_network_state));
+
+	esp_err_t err = nvs_flash_init();
+	if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
+	    err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+		ESP_ERROR_CHECK(nvs_flash_erase());
+		err = nvs_flash_init();
+	}
+	ESP_ERROR_CHECK(err);
+
+	ESP_ERROR_CHECK(esp_netif_init());
+	ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+	s_ap_netif = esp_netif_create_default_wifi_ap();
+	s_sta_netif = esp_netif_create_default_wifi_sta();
+
+	wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+	ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+
+	build_ap_ssid(g_network_state.ap_ssid, sizeof(g_network_state.ap_ssid));
+
+	wifi_config_t ap_config = {0};
+	strlcpy((char *)ap_config.ap.ssid, g_network_state.ap_ssid,
+		sizeof(ap_config.ap.ssid));
+	ap_config.ap.ssid_len = (uint8_t)strlen(g_network_state.ap_ssid);
+	ap_config.ap.channel = 1;
+	ap_config.ap.max_connection = 4;
+
+	const char *password = AP_DEFAULT_PASSWORD;
+	if (password[0] != '\0') {
+		strlcpy((char *)ap_config.ap.password, password,
+			sizeof(ap_config.ap.password));
+		ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+	} else {
+		ap_config.ap.authmode = WIFI_AUTH_OPEN;
+	}
+
+	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
+	ESP_ERROR_CHECK(esp_wifi_start());
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	g_network_state.ap_active = true;
+	xSemaphoreGive(g_network_state_mutex);
+
+	ESP_ERROR_CHECK(esp_event_handler_instance_register(
+	    WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
+	ESP_ERROR_CHECK(esp_event_handler_instance_register(
+	    IP_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
+
+	ESP_LOGI(TAG, "WiFi APSTA started, SSID=%s", g_network_state.ap_ssid);
 	return ESP_OK;
 }
 
 int8_t wifi_manager_get_rssi(void)
 {
-	return 0;
+	int rssi = 0;
+
+	if (esp_wifi_sta_get_rssi(&rssi) != ESP_OK)
+		rssi = 0;
+	return (int8_t)rssi;
 }

@@ -15,3 +15,4 @@ dependencies:
   #   # All dependencies of `main` are public by default.
   #   public: true
   nixy4/u8g2: ^0.1.4
+  espressif/mdns: '*'

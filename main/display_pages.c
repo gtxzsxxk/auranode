@@ -73,9 +73,9 @@ static void draw_page_dots(uint8_t x, uint8_t y, uint8_t current, uint8_t total)
 	}
 }
 
-static void draw_status_bar(uint8_t page_index)
+static void draw_status_bar(uint8_t page_index, bool sta_connected)
 {
-	draw_wifi_icon(false);
+	draw_wifi_icon(sta_connected);
 	draw_battery_icon(true);
 	draw_page_dots(55, TOP_BAR_CENTRE_Y, page_index, 4);
 }
@@ -219,6 +219,9 @@ static void render_network_page(const network_state_t *net)
 	if (net->sta_connected)
 		snprintf(line, sizeof(line), "%s  %d dBm", net->sta_ip,
 			 net->rssi);
+	else if (net->ap_active)
+		snprintf(line, sizeof(line), "AP IP: %s",
+			 net->sta_ip[0] != '\0' ? net->sta_ip : "192.168.4.1");
 	else
 		snprintf(line, sizeof(line), "IP: N/A");
 	truncate(line, line, 21);
@@ -229,6 +232,7 @@ static void render_setup_page(lifecycle_phase_t phase,
 			      const network_state_t *net)
 {
 	char line[40];
+	const char *ip = net->sta_ip[0] != '\0' ? net->sta_ip : "192.168.4.1";
 
 	(void)phase;
 
@@ -240,9 +244,16 @@ static void render_setup_page(lifecycle_phase_t phase,
 	truncate(line + 6, net->ap_ssid, 21 - 6);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
 
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, "Pass: openair123");
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, "Visit:");
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, "192.168.4.1");
+	snprintf(line, sizeof(line), "Pass: openair123");
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
+
+	snprintf(line, sizeof(line), "IP: %s", ip);
+	truncate(line, line, 21);
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
+
+	snprintf(line, sizeof(line), "%s.local", net->ap_ssid);
+	truncate(line, line, 21);
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
 }
 
 static void render_data_link_page(void)
@@ -257,12 +268,12 @@ static void render_data_link_page(void)
 }
 
 void display_pages_render(display_page_t page, lifecycle_phase_t phase,
-			  const sensor_data_t *sensor,
-			  const network_state_t *net)
+			  const sensor_data_t *sensor, network_state_t *net)
 {
 	u8g2_ClearBuffer(&u8g2);
 
-	draw_status_bar((uint8_t)page);
+	net->rssi = wifi_manager_get_rssi();
+	draw_status_bar((uint8_t)page, net->sta_connected);
 
 	switch (page) {
 	case PAGE_HOME:
