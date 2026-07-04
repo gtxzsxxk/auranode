@@ -14,6 +14,7 @@
 #define FONT_LARGE	 u8g2_font_inb21_mn
 #define FONT_MEDIUM	 u8g2_font_helvB10_tf
 #define FONT_SMALL	 u8g2_font_6x12_tf
+#define FONT_BODY	 u8g2_font_6x10_tf
 #define TOP_BAR_CENTRE_Y 8
 
 extern u8g2_t u8g2;
@@ -164,7 +165,7 @@ static void render_home_page(const sensor_data_t *data)
 
 static void render_network_page(const network_state_t *net)
 {
-	char line[32];
+	char line[40];
 	const char *mode;
 
 	if (net->ap_active && net->sta_connected)
@@ -176,56 +177,65 @@ static void render_network_page(const network_state_t *net)
 	else
 		mode = "OFF";
 
-	u8g2_SetFont(&u8g2, FONT_MEDIUM);
-	u8g2_DrawStr(&u8g2, 4, 16, "Network");
+	u8g2_SetFont(&u8g2, FONT_BODY);
+	u8g2_DrawStr(&u8g2, 4, 20, "Network");
 
 	snprintf(line, sizeof(line), "Mode: %s", mode);
-	u8g2_DrawStr(&u8g2, 4, 24, line);
+	u8g2_DrawStr(&u8g2, 4, 30, line);
 
-	truncate(line, net->ap_ssid, sizeof(line));
-	u8g2_DrawStr(&u8g2, 4, 32, line);
-
-	truncate(line, net->sta_ssid, sizeof(line));
+	if (net->ap_ssid[0] != '\0')
+		snprintf(line, sizeof(line), "AP: %s", net->ap_ssid);
+	else
+		snprintf(line, sizeof(line), "AP: N/A");
+	truncate(line, line, 21);
 	u8g2_DrawStr(&u8g2, 4, 40, line);
 
-	if (net->sta_connected) {
+	if (net->sta_ssid[0] != '\0')
+		snprintf(line, sizeof(line), "STA: %s", net->sta_ssid);
+	else
+		snprintf(line, sizeof(line), "STA: N/A");
+	truncate(line, line, 21);
+	u8g2_DrawStr(&u8g2, 4, 50, line);
+
+	if (net->sta_connected)
 		snprintf(line, sizeof(line), "%s  %d dBm", net->sta_ip,
 			 net->rssi);
-	} else {
+	else
 		snprintf(line, sizeof(line), "IP: N/A");
-	}
-	u8g2_DrawStr(&u8g2, 4, 48, line);
+	truncate(line, line, 21);
+	u8g2_DrawStr(&u8g2, 4, 60, line);
 }
 
 static void render_setup_page(lifecycle_phase_t phase,
 			      const network_state_t *net)
 {
-	char line[32];
+	char line[40];
 
 	(void)phase;
 
-	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+	u8g2_SetFont(&u8g2, FONT_BODY);
 
 	snprintf(line, sizeof(line), "WiFi: ");
-	truncate(line + 6, net->ap_ssid, sizeof(line) - 6);
-	u8g2_DrawStr(&u8g2, 4, 16, line);
+	truncate(line + 6, net->ap_ssid, 21 - 6);
+	u8g2_DrawStr(&u8g2, 4, 20, line);
 
-	u8g2_DrawStr(&u8g2, 4, 24, "Pass: openair123");
-	u8g2_DrawStr(&u8g2, 4, 32, "Visit:");
-	u8g2_DrawStr(&u8g2, 4, 40, "192.168.4.1");
+	u8g2_DrawStr(&u8g2, 4, 30, "Pass: openair123");
+	u8g2_DrawStr(&u8g2, 4, 40, "Visit:");
+	u8g2_DrawStr(&u8g2, 4, 50, "192.168.4.1");
 
-	truncate(line, net->ap_ssid, sizeof(line));
+	truncate(line, net->ap_ssid, 21);
 	strncat(line, ".local", sizeof(line) - strlen(line) - 1);
-	u8g2_DrawStr(&u8g2, 4, 48, line);
+	truncate(line, line, 21);
+	u8g2_DrawStr(&u8g2, 4, 60, line);
 }
 
 static void render_data_link_page(void)
 {
-	u8g2_SetFont(&u8g2, FONT_MEDIUM);
-	u8g2_DrawStr(&u8g2, 4, 16, "Data Link");
-	u8g2_DrawStr(&u8g2, 4, 24, "Mode: Off");
-	u8g2_DrawStr(&u8g2, 4, 32, "State: N/A");
-	u8g2_DrawStr(&u8g2, 4, 40, "Last: --");
+	u8g2_SetFont(&u8g2, FONT_BODY);
+	u8g2_DrawStr(&u8g2, 4, 20, "Data Link");
+	u8g2_DrawStr(&u8g2, 4, 30, "Mode: Off");
+	u8g2_DrawStr(&u8g2, 4, 40, "State: N/A");
+	u8g2_DrawStr(&u8g2, 4, 50, "Last: --");
 }
 
 void display_pages_render(display_page_t page, lifecycle_phase_t phase,
