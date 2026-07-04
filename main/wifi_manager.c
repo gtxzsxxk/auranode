@@ -1,10 +1,8 @@
 #include "wifi_manager.h"
 
 #include "config/generated_config.h"
-#include "esp_efuse.h"
 #include "esp_event.h"
 #include "esp_log.h"
-#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "lifecycle.h"
@@ -21,12 +19,15 @@ static esp_netif_t *s_sta_netif;
 network_state_t g_network_state;
 SemaphoreHandle_t g_network_state_mutex;
 
+/*
+ * Build the hardware-derived AP SSID. This is the canonical device name
+ * used for AP broadcast, mDNS hostname, and the setup page. It must not
+ * be confused with the user-configurable device_name field, which is
+ * reserved for the MQTT client ID.
+ */
 static void build_ap_ssid(char *out, size_t len)
 {
-	uint8_t mac[6];
-
-	ESP_ERROR_CHECK(esp_efuse_mac_get_default(mac));
-	snprintf(out, len, "auranode-%02X%02X", mac[4], mac[5]);
+	nvs_config_build_device_name(out, len);
 }
 
 static void update_ap_client_count(int delta)

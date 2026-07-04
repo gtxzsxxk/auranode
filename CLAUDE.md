@@ -93,16 +93,30 @@ The project follows the standard ESP-IDF component layout:
 
 - `CMakeLists.txt` — project entry point; imports ESP-IDF and enables minimal build.
 - `main/` — the application component.
-  - `main/CMakeLists.txt` — registers `auranode_main.c`, `scd41.c`, and `display.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c` plus the external `u8g2` component.
-  - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9, the `scd41_reader_task`, and the `display_task`.
+  - `main/CMakeLists.txt` — registers `auranode_main.c`, `scd41.c`, `display.c`, `display_pages.c`, `lifecycle.c`, `wifi_manager.c`, `mdns_manager.c`, `nvs_config.c`, `system_commands.c`, `web_server.c`, and `uplink_task.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c`, `esp_wifi`, `esp_netif`, `esp_event`, `nvs_flash`, `mdns`, `efuse`, `esp_http_server`, and the external `nixy4__u8g2` component.
+  - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9, the `scd41_reader_task`, the `display_task`, the WiFi manager, the HTTP server, and the uplink task.
   - `main/scd41.h` / `main/scd41.c` — SCD41 I²C driver with CRC-8 and data parsing.
-  - `main/display.h` / `main/display.c` — SH1106 OLED driver and home-page UI rendering using u8g2; shares the I²C bus with SCD41.
+  - `main/display.h` / `main/display.c` — SH1106 OLED driver and page-rendering framework using u8g2; shares the I²C bus with SCD41.
+  - `main/display_pages.c` — OLED page renderers for Home, Network, Setup, Data Link, and Sensor Error pages.
+  - `main/lifecycle.c` / `main/lifecycle.h` — boot-config vs. normal-run phase management and the 3-minute AP+STA bootstrap timer.
+  - `main/wifi_manager.c` / `main/wifi_manager.h` — AP+STA WiFi setup, network-state bookkeeping, and RSSI retrieval.
+  - `main/mdns_manager.c` / `main/mdns_manager.h` — mDNS responder setup.
+  - `main/nvs_config.c` / `main/nvs_config.h` — NVS-backed configuration storage. Provides `auranode_config_t`.
+  - `main/system_commands.c` / `main/system_commands.h` — deferred reboot and factory-reset command queue.
+  - `main/web_server.c` / `main/web_server.h` — gzipped single-page HTTP dashboard (`GET /`), REST API (`/api/*`), and legacy `/config` POST handler.
+  - `main/uplink_task.c` / `main/uplink_task.h` — MQTT/ThingsBoard telemetry uplink task with exponential-backoff reconnection.
 - `sdkconfig` / `sdkconfig.ci` — Kconfig-generated project configuration.
 - `build/` — generated build artifacts, including `compile_commands.json` and `project_description.json`.
 
 Because `MINIMAL_BUILD` is enabled, any new driver component (e.g., a custom SCD40 or OLED component, or an ESP-IDF component such as `esp_driver_i2c`) must be added to `main/CMakeLists.txt` via `PRIV_REQUIRES` or `REQUIRES`; otherwise it will not be linked into the firmware.
 
-The runtime architecture is a FreeRTOS application started from `app_main()`. The SCD41 reader runs in a dedicated FreeRTOS task that prints CO₂/T/RH to UART every ~5 seconds and notifies the display task on each new sample. The display task renders the home page on a SH1106 OLED using u8g2 over the same I²C master bus.
+The runtime architecture is a FreeRTOS application started from `app_main()`. The SCD41 reader runs in a dedicated FreeRTOS task that prints CO₂/T/RH to UART every ~5 seconds and notifies the display task on each new sample. The display task renders pages on a 128×64 SH1106 OLED using u8g2 over the same I²C master bus. A separate `uplink_task` publishes telemetry to an MQTT broker or ThingsBoard host, and a `web_server` serves a gzipped single-page dashboard and REST API.
+
+### Naming and identity conventions
+
+- The **AP SSID** (`auranode-XXXX`, derived from the factory MAC address) is the canonical device identifier. It is used for the WiFi AP name, mDNS hostname (`auranode-XXXX.local`), the OLED setup page, and any other place that needs a stable, hardware-derived name.
+- **`uplink_device_name`** in `auranode_config_t` is reserved **only** for the MQTT/ThingsBoard client ID. It is user-configurable via the web UI but does not affect AP SSID, mDNS hostname, or any other device identity.
+- The default `uplink_device_name` matches the AP SSID for convenience, but changing it only changes the uplink client identifier.
 
 ## Important notes
 

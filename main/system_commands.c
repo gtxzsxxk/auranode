@@ -81,6 +81,7 @@ void system_commands_init(void)
 	BaseType_t created =
 	    xTaskCreate(command_task, "sys_cmd", TASK_STACK_SIZE, NULL,
 			TASK_PRIORITY, NULL);
+	(void)created;
 	configASSERT(created == pdPASS);
 }
 

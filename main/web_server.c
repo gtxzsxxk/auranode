@@ -12,7 +12,7 @@
 #include "wifi_manager.h"
 
 #define TAG	      "web_server"
-#define POST_BUF_SIZE 1024
+#define POST_BUF_SIZE 2048
 
 extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
 extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
@@ -36,20 +36,45 @@ static int hex_value(char c)
 	return -1;
 }
 
+static void json_escape(char *out, size_t out_len, const char *in)
+{
+	size_t i = 0;
+	size_t j = 0;
+
+	if (out_len == 0)
+		return;
+
+	while (in[j] != '\0' && i + 1 < out_len) {
+		char c = in[j++];
+
+		if (c == '"' || c == '\\') {
+			if (i + 2 >= out_len)
+				break;
+			out[i++] = '\\';
+		}
+		out[i++] = c;
+	}
+	out[i] = '\0';
+}
+
 static bool parse_form_field(const char *body, const char *key, char *out,
 			     size_t out_len)
 {
-	const char *p = strstr(body, key);
+	const char *p = body;
+	size_t key_len = strlen(key);
 	const char *end;
 	size_t i = 0;
 
-	if (p == NULL)
-		return false;
-
-	p += strlen(key);
-	if (*p != '=')
-		return false;
-	p++;
+	while (p != NULL) {
+		p = strstr(p, key);
+		if (p == NULL)
+			return false;
+		if ((p == body || p[-1] == '&') && p[key_len] == '=') {
+			p += key_len + 1;
+			break;
+		}
+		p += key_len;
+	}
 
 	end = strchr(p, '&');
 	if (end == NULL)
@@ -106,14 +131,17 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 {
 	char tmp[128];
 
-	if (parse_form_field(body, "device_name", tmp, sizeof(tmp)))
-		strlcpy(cfg->device_name, tmp, sizeof(cfg->device_name));
+	if (parse_form_field(body, "uplink_device_name", tmp, sizeof(tmp)))
+		strlcpy(cfg->uplink_device_name, tmp,
+			sizeof(cfg->uplink_device_name));
 
 	if (parse_form_field(body, "wifi_ssid", tmp, sizeof(tmp)))
 		strlcpy(cfg->wifi_ssid, tmp, sizeof(cfg->wifi_ssid));
 
-	if (parse_form_field(body, "wifi_pass", tmp, sizeof(tmp)))
+	if (strstr(body, "wifi_pass=") != NULL) {
+		parse_form_field(body, "wifi_pass", tmp, sizeof(tmp));
 		strlcpy(cfg->wifi_pass, tmp, sizeof(cfg->wifi_pass));
+	}
 
 	if (parse_form_field(body, "uplink_mode", tmp, sizeof(tmp)))
 		strlcpy(cfg->uplink_mode, tmp, sizeof(cfg->uplink_mode));
@@ -144,7 +172,8 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 	if (parse_form_field(body, "mqtt_user", tmp, sizeof(tmp)))
 		strlcpy(cfg->mqtt_user, tmp, sizeof(cfg->mqtt_user));
 
-	if (parse_form_field(body, "mqtt_pass", tmp, sizeof(tmp)))
+	if (parse_form_field(body, "mqtt_pass", tmp, sizeof(tmp)) &&
+	    tmp[0] != '\0')
 		strlcpy(cfg->mqtt_pass, tmp, sizeof(cfg->mqtt_pass));
 
 	if (parse_form_field(body, "mqtt_topic", tmp, sizeof(tmp)))
@@ -204,6 +233,12 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
 
 	update_config_from_body(&cfg, buf);
 
+	if (strstr(buf, "wifi_ssid=") != NULL && cfg.wifi_ssid[0] == '\0') {
+		httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+				    "SSID cannot be empty");
+		return ESP_FAIL;
+	}
+
 	if (nvs_config_save(&cfg) != ESP_OK) {
 		httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
 				    "Failed to save config");
@@ -239,7 +274,11 @@ static esp_err_t network_get_handler(httpd_req_t *req)
 {
 	network_state_t net;
 	const char *mode;
-	char json[256];
+	char json[512];
+	char esc_ap_ssid[WIFI_SSID_LEN * 2 + 1];
+	char esc_sta_ssid[WIFI_SSID_LEN * 2 + 1];
+	char esc_sta_ip[16 * 2 + 1];
+	char esc_hostname[WIFI_SSID_LEN * 2 + 1];
 
 	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 	net = g_network_state;
@@ -256,12 +295,17 @@ static esp_err_t network_get_handler(httpd_req_t *req)
 
 	net.rssi = wifi_manager_get_rssi();
 
+	json_escape(esc_ap_ssid, sizeof(esc_ap_ssid), net.ap_ssid);
+	json_escape(esc_sta_ssid, sizeof(esc_sta_ssid), net.sta_ssid);
+	json_escape(esc_sta_ip, sizeof(esc_sta_ip), net.sta_ip);
+	json_escape(esc_hostname, sizeof(esc_hostname), net.ap_ssid);
+
 	snprintf(json, sizeof(json),
 		 "{\"mode\":\"%s\",\"ap_ssid\":\"%s\",\"sta_ssid\":\"%s\","
 		 "\"sta_ip\":\"%s\",\"rssi\":%d,\"ap_client_count\":%u,"
 		 "\"hostname\":\"%s\"}",
-		 mode, net.ap_ssid, net.sta_ssid, net.sta_ip, net.rssi,
-		 net.ap_client_count, net.ap_ssid);
+		 mode, esc_ap_ssid, esc_sta_ssid, esc_sta_ip, net.rssi,
+		 net.ap_client_count, esc_hostname);
 
 	httpd_resp_set_type(req, "application/json");
 	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
@@ -270,19 +314,38 @@ static esp_err_t network_get_handler(httpd_req_t *req)
 static esp_err_t config_get_handler(httpd_req_t *req)
 {
 	auranode_config_t cfg;
-	char json[768];
+	char json[1024];
+	char esc_uplink_device_name[UPLINK_DEVICE_NAME_LEN * 2 + 1];
+	char esc_wifi_ssid[WIFI_SSID_LEN * 2 + 1];
+	char esc_uplink_mode[16 * 2 + 1];
+	char esc_tb_host[HOST_LEN * 2 + 1];
+	char esc_tb_token[TOKEN_LEN * 2 + 1];
+	char esc_mqtt_host[HOST_LEN * 2 + 1];
+	char esc_mqtt_user[USER_LEN * 2 + 1];
+	char esc_mqtt_topic[TOPIC_LEN * 2 + 1];
 
 	if (nvs_config_load(&cfg) != ESP_OK)
 		nvs_config_load_default(&cfg);
 
+	json_escape(esc_uplink_device_name, sizeof(esc_uplink_device_name),
+		    cfg.uplink_device_name);
+	json_escape(esc_wifi_ssid, sizeof(esc_wifi_ssid), cfg.wifi_ssid);
+	json_escape(esc_uplink_mode, sizeof(esc_uplink_mode), cfg.uplink_mode);
+	json_escape(esc_tb_host, sizeof(esc_tb_host), cfg.tb_host);
+	json_escape(esc_tb_token, sizeof(esc_tb_token), cfg.tb_token);
+	json_escape(esc_mqtt_host, sizeof(esc_mqtt_host), cfg.mqtt_host);
+	json_escape(esc_mqtt_user, sizeof(esc_mqtt_user), cfg.mqtt_user);
+	json_escape(esc_mqtt_topic, sizeof(esc_mqtt_topic), cfg.mqtt_topic);
+
 	snprintf(json, sizeof(json),
-		 "{\"device_name\":\"%s\",\"wifi_ssid\":\"%s\",\"uplink_mode\":"
+		 "{\"uplink_device_name\":\"%s\",\"wifi_ssid\":\"%s\",\"uplink_"
+		 "mode\":"
 		 "\"%s\",\"uplink_interval_s\":%u,\"tb_host\":\"%s\",\"tb_"
 		 "token\":\"%s\",\"mqtt_host\":\"%s\",\"mqtt_port\":%u,\"mqtt_"
 		 "user\":\"%s\",\"mqtt_topic\":\"%s\"}",
-		 cfg.device_name, cfg.wifi_ssid, cfg.uplink_mode,
-		 cfg.uplink_interval_s, cfg.tb_host, cfg.tb_token,
-		 cfg.mqtt_host, cfg.mqtt_port, cfg.mqtt_user, cfg.mqtt_topic);
+		 esc_uplink_device_name, esc_wifi_ssid, esc_uplink_mode,
+		 cfg.uplink_interval_s, esc_tb_host, esc_tb_token,
+		 esc_mqtt_host, cfg.mqtt_port, esc_mqtt_user, esc_mqtt_topic);
 
 	httpd_resp_set_type(req, "application/json");
 	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
@@ -291,7 +354,8 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
 	wifi_scan_config_t scan_config = {0};
-	char chunk[128];
+	char chunk[160];
+	char esc_ssid[WIFI_SSID_LEN * 2 + 1];
 	uint16_t ap_count = 0;
 	wifi_ap_record_t *ap_list = NULL;
 	esp_err_t err;
@@ -328,9 +392,13 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 	httpd_resp_set_type(req, "application/json");
 	httpd_resp_sendstr_chunk(req, "[");
 	for (uint16_t i = 0; i < ap_count; i++) {
-		int n = snprintf(
-		    chunk, sizeof(chunk), "%s{\"ssid\":\"%s\",\"rssi\":%d}",
-		    (i > 0) ? "," : "", ap_list[i].ssid, ap_list[i].rssi);
+		int n;
+
+		json_escape(esc_ssid, sizeof(esc_ssid),
+			    (const char *)ap_list[i].ssid);
+		n = snprintf(chunk, sizeof(chunk),
+			     "%s{\"ssid\":\"%s\",\"rssi\":%d}",
+			     (i > 0) ? "," : "", esc_ssid, ap_list[i].rssi);
 		if (n > 0 && n < (int)sizeof(chunk))
 			httpd_resp_sendstr_chunk(req, chunk);
 	}

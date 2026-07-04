@@ -17,11 +17,19 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 ├── build/                      # Generated build artifacts
 │   └── project_description.json
 ├── main/                       # Application component
-│   ├── CMakeLists.txt          # Registers auranode_main.c, scd41.c, display.c; REQUIRES esp_driver_i2c and nixy4__u8g2
-│   ├── auranode_main.c         # app_main() entry point; creates I2C bus, SCD41 reader task, and display task
+│   ├── CMakeLists.txt          # Registers auranode_main.c, scd41.c, display.c, display_pages.c, lifecycle.c, wifi_manager.c, mdns_manager.c, nvs_config.c, system_commands.c, web_server.c, uplink_task.c; REQUIRES esp_driver_i2c, esp_wifi, esp_netif, esp_event, nvs_flash, mdns, efuse, esp_http_server, and nixy4__u8g2
+│   ├── auranode_main.c         # app_main() entry point; creates I2C bus, tasks, WiFi manager, HTTP server, and uplink task
 │   ├── scd41.h / scd41.c       # SCD41 I2C driver
-│   ├── display.h / display.c   # SH1106 OLED driver and home-page renderer
-│   └── *.xbm                   # Home page icon bitmaps (WiFi, battery, thermometer, droplet, faces)
+│   ├── display.h / display.c   # SH1106 OLED driver and page renderer
+│   ├── display_pages.c         # OLED page renderers
+│   ├── lifecycle.c / lifecycle.h
+│   ├── wifi_manager.c / wifi_manager.h
+│   ├── mdns_manager.c / mdns_manager.h
+│   ├── nvs_config.c / nvs_config.h
+│   ├── system_commands.c / system_commands.h
+│   ├── web_server.c / web_server.h
+│   ├── uplink_task.c / uplink_task.h
+│   └── *.xbm                   # Home page icon bitmaps (WiFi, battery, thermometer, droplet)
 └── patches/                    # Local patches for managed components
     └── nixy4__u8g2-esp_driver_gpio.patch  # Fix missing esp_driver_gpio requirement in nixy4/u8g2 v0.1.4
     ├── SCD40模块资料/
@@ -39,12 +47,13 @@ AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data
 
 ### Current state
 
-`app_main()` in `main/auranode_main.c` initializes the ESP-IDF I²C master bus on GPIO8 (SDA) and GPIO9 (SCL), adds the SCD41 and OLED devices, and creates two FreeRTOS tasks:
+`app_main()` in `main/auranode_main.c` initializes the ESP-IDF I²C master bus on GPIO8 (SDA) and GPIO9 (SCL), adds the SCD41 and OLED devices, starts the WiFi manager in AP+STA mode, starts the HTTP server, and creates the uplink task. The FreeRTOS tasks are:
 
 - `scd41_reader_task` starts SCD41 periodic measurement, reads CO₂/temperature/humidity every ~5 seconds, prints them to UART, and copies them into a mutex-protected `sensor_data_t` shared with the display task.
-- `display_task` waits for task notifications from the reader task and renders the home page on a 128×64 SH1106 OLED using u8g2.
+- `display_task` renders Home, Network, Setup, Data Link, and Sensor Error pages on a 128×64 SH1106 OLED using u8g2.
+- `uplink_task` connects to the configured MQTT broker or ThingsBoard host and publishes telemetry with exponential-backoff reconnection.
 
-The home page shows the large CO₂ value with a boxed comfort label (EXCELLENT/GOOD/FAIR/POOR), an emoticon face, temperature and humidity with icons, fixed WiFi and charging-battery status icons, and a four-page indicator. Comfort transitions use a 50 ppm hysteresis band around the 700/1000/1500 ppm thresholds.
+The device has a fixed hardware-derived identity: the AP SSID is `auranode-XXXX` (last two bytes of the factory MAC) and is used as the mDNS hostname and on the setup page. The separate `uplink_device_name` config field is used only as the MQTT/ThingsBoard client ID and is configurable via the web UI; it does not affect AP SSID, mDNS hostname, or any other device identity.
 
 Because `MINIMAL_BUILD` is enabled, every required ESP-IDF component (e.g. `esp_driver_i2c`, `esp_driver_gpio`) and the external `nixy4__u8g2` component must be declared explicitly in `main/CMakeLists.txt` via `REQUIRES` or `PRIV_REQUIRES`. After re-downloading managed components, run `./tools/apply_u8g2_patch.sh` to fix the missing `esp_driver_gpio` requirement in `nixy4/u8g2` v0.1.4.
 

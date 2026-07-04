@@ -11,6 +11,8 @@ h2{margin:0 0 12px;font-size:16px}
 .row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #333}
 .row:last-child{border-bottom:none}
 label{display:block;margin:8px 0 4px;font-size:12px;color:#aaa}
+label.inline{display:flex;align-items:center;gap:6px}
+label.inline input{width:auto}
 input,select{width:100%;padding:8px;background:#333;border:1px solid #444;color:#eee;border-radius:6px;box-sizing:border-box}
 button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;border-radius:6px;color:#fff;font-weight:bold}
 .danger{background:#ff453a}
@@ -31,10 +33,12 @@ button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;bo
 </div>
 <div class="card"><h2>Settings</h2>
 <form id="cfg">
-<label>Device name<input name="device_name" id="device_name"></label>
+<label>Uplink device name<input name="uplink_device_name" id="uplink_device_name"></label>
+<p style="font-size:11px;color:#888;margin:0">Used as MQTT/ThingsBoard client ID. AP/mDNS name stays fixed.</p>
 <label>WiFi SSID<input list="ssids" name="wifi_ssid" id="wifi_ssid"></label>
 <datalist id="ssids"></datalist>
 <label>WiFi password<input type="password" name="wifi_pass" id="wifi_pass"></label>
+<label class="inline"><input type="checkbox" id="wifi_open" onchange="toggleWifiOpen()"> Open network (no password)</label>
 <label>Uplink mode<select name="uplink_mode" id="uplink_mode"><option value="none">Off</option><option value="thingsboard">ThingsBoard</option><option value="mqtt">MQTT</option></select></label>
 <div id="tb_fields">
 <label>ThingsBoard host<input name="tb_host" id="tb_host"></label>
@@ -83,13 +87,21 @@ function toggleFields(){
   $('tb_fields').style.display=m==='thingsboard'?'block':'none';
   $('mqtt_fields').style.display=m==='mqtt'?'block':'none';
 }
+function toggleWifiOpen(){
+  const open=$('wifi_open').checked;
+  $('wifi_pass').disabled=open;
+  if(open) $('wifi_pass').value='';
+}
 $('uplink_mode').onchange=toggleFields;
 $('cfg').onsubmit=async e=>{
   e.preventDefault();
   $('msg').textContent='Saving...';
   const fd=new FormData(e.target);
+  if(!fd.get('wifi_pass') && !$('wifi_open').checked) fd.delete('wifi_pass');
+  if(!fd.get('mqtt_pass')) fd.delete('mqtt_pass');
+  const body=new URLSearchParams(fd);
   try{
-    const r=await fetch('/api/config',{method:'POST',body:fd});
+    const r=await fetch('/api/config',{method:'POST',body:body});
     const t=await r.text();
     $('msg').textContent=r.ok?'Saved, rebooting...':t;
   }catch(err){$('msg').textContent='Save failed: '+err;}

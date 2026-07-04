@@ -106,6 +106,14 @@ static esp_err_t build_mqtt_config(esp_mqtt_client_config_t *mqtt_cfg)
 {
 	memset(mqtt_cfg, 0, sizeof(*mqtt_cfg));
 
+	/*
+	 * The uplink device name is used only as the MQTT/ThingsBoard client
+	 * identifier. AP SSID, mDNS hostname, and all other device naming use
+	 * the hardware-derived AP SSID.
+	 */
+	if (s_config.uplink_device_name[0] != '\0')
+		mqtt_cfg->credentials.client_id = s_config.uplink_device_name;
+
 	if (strcmp(s_config.uplink_mode, "thingsboard") == 0) {
 		if (s_config.tb_host[0] == '\0')
 			return ESP_ERR_INVALID_STATE;

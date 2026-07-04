@@ -1,6 +1,8 @@
 #include "nvs_config.h"
 
+#include "esp_efuse.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "string.h"
@@ -44,10 +46,33 @@ static esp_err_t load_u16(nvs_handle_t handle, const char *key, uint16_t *out,
 	return err;
 }
 
+/*
+ * Build the canonical, hardware-derived device identifier:
+ * auranode-XXXX where XXXX is the last two bytes of the factory MAC
+ * address. This identifier is the single source of truth for the AP
+ * SSID, mDNS hostname, setup page, and any other place that needs a
+ * stable device name. It is intentionally separate from the user-config
+ * uplink_device_name field, which is used only as the MQTT/ThingsBoard
+ * uplink client identifier.
+ */
+void nvs_config_build_device_name(char *out, size_t len)
+{
+	uint8_t mac[6];
+
+	ESP_ERROR_CHECK(esp_efuse_mac_get_default(mac));
+	snprintf(out, len, "auranode-%02X%02X", mac[4], mac[5]);
+}
+
 void nvs_config_load_default(auranode_config_t *cfg)
 {
 	memset(cfg, 0, sizeof(*cfg));
-	strlcpy(cfg->device_name, "auranode", sizeof(cfg->device_name));
+	/*
+	 * Default uplink device name matches the hardware-derived AP SSID.
+	 * Users may change it later; it still only affects the uplink client
+	 * ID, never the AP SSID or mDNS hostname.
+	 */
+	nvs_config_build_device_name(cfg->uplink_device_name,
+				     sizeof(cfg->uplink_device_name));
 	strlcpy(cfg->uplink_mode, "none", sizeof(cfg->uplink_mode));
 	cfg->uplink_interval_s = 30;
 	cfg->mqtt_port = 1883;
@@ -89,10 +114,24 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 		return err;
 	}
 
-	err = load_str(handle, "device_name", cfg->device_name,
-		       sizeof(cfg->device_name), cfg->device_name);
+	err =
+	    load_str(handle, "uplink_device_name", cfg->uplink_device_name,
+		     sizeof(cfg->uplink_device_name), cfg->uplink_device_name);
 	if (err != ESP_OK)
 		goto out;
+
+	/*
+	 * Backward compatibility: older firmware stored the uplink device
+	 * name under the key "device_name". If the new key is missing but
+	 * the old key exists, migrate the value in place.
+	 */
+	if (cfg->uplink_device_name[0] == '\0') {
+		err = load_str(handle, "device_name", cfg->uplink_device_name,
+			       sizeof(cfg->uplink_device_name),
+			       cfg->uplink_device_name);
+		if (err != ESP_OK)
+			goto out;
+	}
 
 	err = load_str(handle, "wifi_ssid", cfg->wifi_ssid,
 		       sizeof(cfg->wifi_ssid), cfg->wifi_ssid);
@@ -163,7 +202,8 @@ esp_err_t nvs_config_save(const auranode_config_t *cfg)
 		return err;
 	}
 
-	err = nvs_set_str(handle, "device_name", cfg->device_name);
+	err =
+	    nvs_set_str(handle, "uplink_device_name", cfg->uplink_device_name);
 	if (err != ESP_OK)
 		goto out;
 	err = nvs_set_str(handle, "wifi_ssid", cfg->wifi_ssid);
