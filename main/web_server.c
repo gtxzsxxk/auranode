@@ -57,6 +57,53 @@ static void json_escape(char *out, size_t out_len, const char *in)
 	out[i] = '\0';
 }
 
+#define WIFI_SSID_MAX_LEN   (WIFI_SSID_LEN - 1)
+#define WIFI_PASS_MAX_LEN   (WIFI_PASS_LEN - 1)
+#define UPLINK_NAME_MAX_LEN (UPLINK_DEVICE_NAME_LEN - 1)
+#define HOST_MAX_LEN	    (HOST_LEN - 1)
+#define TOKEN_MAX_LEN	    (TOKEN_LEN - 1)
+#define TOPIC_MAX_LEN	    (TOPIC_LEN - 1)
+#define USER_MAX_LEN	    (USER_LEN - 1)
+
+static bool parse_form_field(const char *body, const char *key, char *out,
+			     size_t out_len);
+
+static bool field_too_long(const char *body, const char *key, size_t max_len)
+{
+	char tmp[POST_BUF_SIZE + 1];
+
+	if (!parse_form_field(body, key, tmp, sizeof(tmp)))
+		return false;
+	return strlen(tmp) > max_len;
+}
+
+static bool validate_config_lengths(httpd_req_t *req, const char *body)
+{
+	const struct {
+		const char *key;
+		size_t max_len;
+	} checks[] = {
+	    {"wifi_ssid", WIFI_SSID_MAX_LEN},
+	    {"wifi_pass", WIFI_PASS_MAX_LEN},
+	    {"uplink_device_name", UPLINK_NAME_MAX_LEN},
+	    {"tb_host", HOST_MAX_LEN},
+	    {"tb_token", TOKEN_MAX_LEN},
+	    {"mqtt_host", HOST_MAX_LEN},
+	    {"mqtt_user", USER_MAX_LEN},
+	    {"mqtt_pass", TOKEN_MAX_LEN},
+	    {"mqtt_topic", TOPIC_MAX_LEN},
+	};
+
+	for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+		if (field_too_long(body, checks[i].key, checks[i].max_len)) {
+			httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+					    "Field too long");
+			return false;
+		}
+	}
+	return true;
+}
+
 static bool parse_form_field(const char *body, const char *key, char *out,
 			     size_t out_len)
 {
@@ -191,6 +238,9 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 
 	ESP_LOGI(TAG, "Config POST body: %s", buf);
 
+	if (!validate_config_lengths(req, buf))
+		return ESP_FAIL;
+
 	if (!parse_form_field(buf, "ssid", ssid, sizeof(ssid)) ||
 	    ssid[0] == '\0') {
 		httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
@@ -232,6 +282,9 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
 		nvs_config_load_default(&cfg);
 
 	update_config_from_body(&cfg, buf);
+
+	if (!validate_config_lengths(req, buf))
+		return ESP_FAIL;
 
 	if (strstr(buf, "wifi_ssid=") != NULL && cfg.wifi_ssid[0] == '\0') {
 		httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
