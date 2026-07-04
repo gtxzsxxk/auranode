@@ -23,5 +23,8 @@ extern SemaphoreHandle_t g_network_state_mutex;
 
 esp_err_t wifi_manager_init(void);
 int8_t wifi_manager_get_rssi(void);
+bool wifi_manager_is_sta_connected(void);
+void wifi_manager_stop_ap(void);
+void wifi_manager_stop_sta(void);
 
 #endif /* WIFI_MANAGER_H */

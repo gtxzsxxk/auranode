@@ -4,6 +4,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "lifecycle.h"
 #include "lwip/ip4_addr.h"
@@ -15,6 +16,9 @@
 
 static esp_netif_t *s_ap_netif;
 static esp_netif_t *s_sta_netif;
+static esp_timer_handle_t s_ap_stop_timer;
+
+static void ap_stop_timer_callback(void *arg);
 
 network_state_t g_network_state;
 SemaphoreHandle_t g_network_state_mutex;
@@ -98,6 +102,12 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 			(void)mdns_manager_start(g_network_state.ap_ssid);
 			xSemaphoreGive(g_network_state_mutex);
 			ESP_LOGI(TAG, "STA got IP: %s", g_network_state.sta_ip);
+
+			/* Successful STA connection: close provisioning AP
+			 * after leaving the Wi-Fi event context.
+			 */
+			ESP_ERROR_CHECK(
+			    esp_timer_start_once(s_ap_stop_timer, 1));
 			break;
 		}
 		case IP_EVENT_STA_LOST_IP:
@@ -176,6 +186,13 @@ esp_err_t wifi_manager_init(void)
 	 */
 	ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(52));
 
+	const esp_timer_create_args_t ap_stop_timer_args = {
+	    .callback = &ap_stop_timer_callback,
+	    .name = "ap_stop",
+	};
+	ESP_ERROR_CHECK(
+	    esp_timer_create(&ap_stop_timer_args, &s_ap_stop_timer));
+
 	{
 		auranode_config_t cfg;
 
@@ -220,4 +237,79 @@ int8_t wifi_manager_get_rssi(void)
 	if (esp_wifi_sta_get_rssi(&rssi) != ESP_OK)
 		rssi = 0;
 	return (int8_t)rssi;
+}
+
+static void ap_stop_timer_callback(void *arg)
+{
+	(void)arg;
+	wifi_manager_stop_ap();
+}
+
+bool wifi_manager_is_sta_connected(void)
+{
+	bool connected;
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	connected = g_network_state.sta_connected;
+	xSemaphoreGive(g_network_state_mutex);
+	return connected;
+}
+
+void wifi_manager_stop_ap(void)
+{
+	bool had_ap;
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	had_ap = g_network_state.ap_active;
+	g_network_state.ap_active = false;
+	g_network_state.ap_client_count = 0;
+	xSemaphoreGive(g_network_state_mutex);
+
+	if (!had_ap)
+		return;
+
+	ESP_LOGI(TAG, "Stopping AP");
+
+	wifi_mode_t mode;
+	if (esp_wifi_get_mode(&mode) != ESP_OK)
+		mode = WIFI_MODE_APSTA;
+
+	if (mode == WIFI_MODE_AP) {
+		ESP_ERROR_CHECK(esp_wifi_stop());
+	} else if (mode == WIFI_MODE_APSTA) {
+		ESP_ERROR_CHECK(esp_wifi_stop());
+		ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+		ESP_ERROR_CHECK(esp_wifi_start());
+		ESP_ERROR_CHECK(esp_wifi_connect());
+	}
+}
+
+void wifi_manager_stop_sta(void)
+{
+	bool had_sta;
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	had_sta = g_network_state.sta_connected ||
+		  g_network_state.sta_ssid[0] != '\0';
+	g_network_state.sta_connected = false;
+	g_network_state.sta_ip[0] = '\0';
+	g_network_state.rssi = 0;
+	xSemaphoreGive(g_network_state_mutex);
+
+	if (!had_sta)
+		return;
+
+	ESP_LOGI(TAG, "Stopping STA");
+
+	wifi_mode_t mode;
+	if (esp_wifi_get_mode(&mode) != ESP_OK)
+		mode = WIFI_MODE_APSTA;
+
+	if (mode == WIFI_MODE_STA) {
+		ESP_ERROR_CHECK(esp_wifi_stop());
+	} else if (mode == WIFI_MODE_APSTA) {
+		ESP_ERROR_CHECK(esp_wifi_stop());
+		ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+		ESP_ERROR_CHECK(esp_wifi_start());
+	}
 }
