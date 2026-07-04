@@ -3,8 +3,10 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lifecycle.h"
 #include "scd41.h"
 #include "sdkconfig.h"
+#include "wifi_manager.h"
 
 #include <stdio.h>
 
@@ -96,6 +98,8 @@ void app_main(void)
 {
 	ESP_LOGI(TAG, "AuraNode starting");
 
+	lifecycle_init();
+
 	i2c_master_bus_config_t i2c_mst_config = {
 	    .i2c_port = I2C_NUM_0,
 	    .sda_io_num = SCD41_SDA_GPIO,
@@ -130,6 +134,14 @@ void app_main(void)
 	err = display_init(bus_handle);
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init display: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	err = wifi_manager_init();
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to init WiFi manager: %s",
 			 esp_err_to_name(err));
 		i2c_del_master_bus(bus_handle);
 		return;

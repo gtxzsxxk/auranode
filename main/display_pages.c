@@ -1,0 +1,260 @@
+#include "display_pages.h"
+
+#include "battery_icon.xbm"
+#include "droplet_icon.xbm"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "thermometer_icon.xbm"
+#include "u8g2.h"
+#include "wifi_icon.xbm"
+
+#include <stdio.h>
+#include <string.h>
+
+#define FONT_LARGE	 u8g2_font_inb21_mn
+#define FONT_MEDIUM	 u8g2_font_helvB10_tf
+#define FONT_SMALL	 u8g2_font_6x12_tf
+#define TOP_BAR_CENTRE_Y 8
+
+extern u8g2_t u8g2;
+
+static void draw_wifi_icon(bool connected)
+{
+	u8g2_DrawXBM(&u8g2, 0, 0, wifi_icon_width, wifi_icon_height,
+		     wifi_icon_bits);
+	if (!connected) {
+		uint8_t x0 = 2;
+		uint8_t y0 = 2;
+		uint8_t x1 = wifi_icon_width - 3;
+		uint8_t y1 = wifi_icon_height - 3;
+
+		u8g2_DrawLine(&u8g2, x0, y0, x1, y1);
+		u8g2_DrawLine(&u8g2, x0, y1, x1, y0);
+	}
+}
+
+static void draw_battery_icon(bool charging)
+{
+	u8g2_DrawXBM(&u8g2, 128 - battery_icon_width, 0, battery_icon_width,
+		     battery_icon_height, battery_icon_bits);
+	if (charging) {
+		uint8_t bx = 128 - battery_icon_width / 2;
+
+		u8g2_DrawLine(&u8g2, bx, 3, bx - 3, 8);
+		u8g2_DrawLine(&u8g2, bx - 3, 8, bx + 1, 8);
+		u8g2_DrawLine(&u8g2, bx + 1, 8, bx - 2, 13);
+		u8g2_DrawLine(&u8g2, bx - 2, 13, bx + 3, 7);
+		u8g2_DrawLine(&u8g2, bx + 3, 7, bx - 1, 7);
+		u8g2_DrawLine(&u8g2, bx - 1, 7, bx, 3);
+	}
+}
+
+static void draw_page_dots(uint8_t x, uint8_t y, uint8_t current, uint8_t total)
+{
+	uint8_t radius = 2;
+	uint8_t gap = 6;
+
+	for (uint8_t i = 0; i < total; i++) {
+		uint8_t cx = x + i * gap;
+		if (i == current)
+			u8g2_DrawDisc(&u8g2, cx, y, radius, U8G2_DRAW_ALL);
+		else
+			u8g2_DrawCircle(&u8g2, cx, y, radius, U8G2_DRAW_ALL);
+	}
+}
+
+static void draw_status_bar(void)
+{
+	draw_wifi_icon(false);
+	draw_battery_icon(true);
+}
+
+static void truncate(char *out, const char *in, size_t max_len)
+{
+	if (in == NULL) {
+		out[0] = '\0';
+		return;
+	}
+	size_t len = strlen(in);
+	if (len < max_len) {
+		strcpy(out, in);
+		return;
+	}
+	memcpy(out, in, max_len - 1);
+	out[max_len - 1] = '\0';
+}
+
+display_page_t display_pages_next(lifecycle_phase_t phase,
+				  display_page_t current)
+{
+	if (phase == PHASE_BOOT_CONFIG) {
+		switch (current) {
+		case PAGE_HOME:
+			return PAGE_NETWORK;
+		case PAGE_NETWORK:
+			return PAGE_SETUP;
+		case PAGE_SETUP:
+		default:
+			return PAGE_HOME;
+		}
+	}
+	switch (current) {
+	case PAGE_HOME:
+		return PAGE_NETWORK;
+	case PAGE_NETWORK:
+		return PAGE_DATA_LINK;
+	case PAGE_DATA_LINK:
+	default:
+		return PAGE_HOME;
+	}
+}
+
+uint32_t display_pages_dwell_ms(lifecycle_phase_t phase, display_page_t current)
+{
+	if (phase == PHASE_BOOT_CONFIG) {
+		return (current == PAGE_HOME) ? 5000 : 2500;
+	}
+	return (current == PAGE_HOME) ? 10000 : 2500;
+}
+
+static void render_home_page(const sensor_data_t *data)
+{
+	char buf[32];
+
+	u8g2_ClearBuffer(&u8g2);
+
+	u8g2_SetFont(&u8g2, FONT_SMALL);
+	u8g2_DrawStr(&u8g2, 4, 28, "CO2");
+	u8g2_uint_t ppm_w = u8g2_GetStrWidth(&u8g2, "ppm");
+	u8g2_DrawStr(&u8g2, 124 - ppm_w, 28, "ppm");
+
+	u8g2_SetFont(&u8g2, FONT_LARGE);
+	if (data->ready) {
+		snprintf(buf, sizeof(buf), "%u", data->co2_ppm);
+	} else {
+		snprintf(buf, sizeof(buf), "--");
+	}
+	u8g2_uint_t co2_w = u8g2_GetStrWidth(&u8g2, buf);
+	int co2_x = 124 - (int)ppm_w - 6 - (int)co2_w;
+	if (co2_x < 0)
+		co2_x = 0;
+	u8g2_DrawStr(&u8g2, co2_x, 40, buf);
+
+	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+
+	u8g2_DrawXBM(&u8g2, 4, 48, thermometer_icon_width,
+		     thermometer_icon_height, thermometer_icon_bits);
+	if (data->ready)
+		snprintf(buf, sizeof(buf), "%.1f'C", data->temperature_c);
+	else
+		snprintf(buf, sizeof(buf), "--'C");
+	u8g2_DrawStr(&u8g2, 18, 61, buf);
+
+	if (data->ready)
+		snprintf(buf, sizeof(buf), "%.0f%%", data->rh_pct);
+	else
+		snprintf(buf, sizeof(buf), "--%%");
+	u8g2_uint_t rh_w = u8g2_GetStrWidth(&u8g2, buf);
+	int droplet_x = 124 - (int)rh_w - 4 - (int)droplet_icon_width;
+	if (droplet_x < 0)
+		droplet_x = 0;
+	u8g2_DrawXBM(&u8g2, droplet_x, 48, droplet_icon_width,
+		     droplet_icon_height, droplet_icon_bits);
+	u8g2_DrawStr(&u8g2, 124 - rh_w, 61, buf);
+}
+
+static void render_network_page(const network_state_t *net)
+{
+	char line[32];
+	const char *mode;
+
+	if (net->ap_active && net->sta_connected)
+		mode = "APSTA";
+	else if (net->ap_active)
+		mode = "AP";
+	else if (net->sta_connected)
+		mode = "STA";
+	else
+		mode = "OFF";
+
+	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+	u8g2_DrawStr(&u8g2, 4, 16, "Network");
+
+	snprintf(line, sizeof(line), "Mode: %s", mode);
+	u8g2_DrawStr(&u8g2, 4, 24, line);
+
+	truncate(line, net->ap_ssid, sizeof(line));
+	u8g2_DrawStr(&u8g2, 4, 32, line);
+
+	truncate(line, net->sta_ssid, sizeof(line));
+	u8g2_DrawStr(&u8g2, 4, 40, line);
+
+	if (net->sta_connected) {
+		snprintf(line, sizeof(line), "%s  %d dBm", net->sta_ip,
+			 net->rssi);
+	} else {
+		snprintf(line, sizeof(line), "IP: N/A");
+	}
+	u8g2_DrawStr(&u8g2, 4, 48, line);
+}
+
+static void render_setup_page(lifecycle_phase_t phase,
+			      const network_state_t *net)
+{
+	char line[32];
+
+	(void)phase;
+
+	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+
+	snprintf(line, sizeof(line), "WiFi: ");
+	truncate(line + 6, net->ap_ssid, sizeof(line) - 6);
+	u8g2_DrawStr(&u8g2, 4, 16, line);
+
+	u8g2_DrawStr(&u8g2, 4, 24, "Pass: openair123");
+	u8g2_DrawStr(&u8g2, 4, 32, "Visit:");
+	u8g2_DrawStr(&u8g2, 4, 40, "192.168.4.1");
+
+	truncate(line, net->ap_ssid, sizeof(line));
+	strncat(line, ".local", sizeof(line) - strlen(line) - 1);
+	u8g2_DrawStr(&u8g2, 4, 48, line);
+}
+
+static void render_data_link_page(void)
+{
+	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+	u8g2_DrawStr(&u8g2, 4, 16, "Data Link");
+	u8g2_DrawStr(&u8g2, 4, 24, "Mode: Off");
+	u8g2_DrawStr(&u8g2, 4, 32, "State: N/A");
+	u8g2_DrawStr(&u8g2, 4, 40, "Last: --");
+}
+
+void display_pages_render(display_page_t page, lifecycle_phase_t phase,
+			  const sensor_data_t *sensor,
+			  const network_state_t *net)
+{
+	u8g2_ClearBuffer(&u8g2);
+
+	draw_status_bar();
+
+	switch (page) {
+	case PAGE_HOME:
+		render_home_page(sensor);
+		break;
+	case PAGE_NETWORK:
+		render_network_page(net);
+		break;
+	case PAGE_SETUP:
+		render_setup_page(phase, net);
+		break;
+	case PAGE_DATA_LINK:
+		render_data_link_page();
+		break;
+	default:
+		break;
+	}
+
+	draw_page_dots(104, 56, (uint8_t)page, 4);
+
+	u8g2_SendBuffer(&u8g2);
+}

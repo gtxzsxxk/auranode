@@ -1,0 +1,72 @@
+#include "lifecycle.h"
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/task.h"
+
+#define TAG		       "lifecycle"
+#define BOOT_CONFIG_TIMEOUT_MS (3 * 60 * 1000)
+
+lifecycle_phase_t g_phase;
+SemaphoreHandle_t g_phase_mutex;
+
+static uint8_t s_ap_client_count;
+static esp_timer_handle_t s_phase_timer;
+
+static void notify_display(void)
+{
+	extern TaskHandle_t g_display_task_handle;
+	if (g_display_task_handle != NULL)
+		xTaskNotifyGive(g_display_task_handle);
+}
+
+static void phase_timer_callback(void *arg)
+{
+	(void)arg;
+	ESP_LOGI(TAG, "3-minute timer expired, clients=%u", s_ap_client_count);
+
+	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
+	if (s_ap_client_count == 0 && g_phase == PHASE_BOOT_CONFIG) {
+		g_phase = PHASE_NORMAL_RUN;
+		notify_display();
+	}
+	xSemaphoreGive(g_phase_mutex);
+}
+
+void lifecycle_init(void)
+{
+	g_phase_mutex = xSemaphoreCreateMutex();
+	configASSERT(g_phase_mutex != NULL);
+
+	g_phase = PHASE_BOOT_CONFIG;
+	s_ap_client_count = 0;
+
+	const esp_timer_create_args_t timer_args = {
+	    .callback = &phase_timer_callback,
+	    .name = "phase_timer",
+	};
+	ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_phase_timer));
+	ESP_ERROR_CHECK(
+	    esp_timer_start_once(s_phase_timer, BOOT_CONFIG_TIMEOUT_MS));
+}
+
+lifecycle_phase_t lifecycle_get_phase(void)
+{
+	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
+	lifecycle_phase_t p = g_phase;
+	xSemaphoreGive(g_phase_mutex);
+	return p;
+}
+
+void lifecycle_set_phase(lifecycle_phase_t phase)
+{
+	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
+	g_phase = phase;
+	xSemaphoreGive(g_phase_mutex);
+	notify_display();
+}
+
+void lifecycle_set_ap_client_count(uint8_t count)
+{
+	s_ap_client_count = count;
+}
