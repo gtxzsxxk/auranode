@@ -13,6 +13,7 @@ lifecycle_phase_t g_phase;
 SemaphoreHandle_t g_phase_mutex;
 
 static uint8_t s_ap_client_count;
+static bool s_phase_timer_expired;
 static esp_timer_handle_t s_phase_timer;
 
 static void notify_display(void)
@@ -29,6 +30,7 @@ static void phase_timer_callback(void *arg)
 	ESP_LOGI(TAG, "3-minute timer expired, clients=%u", s_ap_client_count);
 
 	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
+	s_phase_timer_expired = true;
 	if (s_ap_client_count == 0 && g_phase == PHASE_BOOT_CONFIG) {
 		g_phase = PHASE_NORMAL_RUN;
 		notify_display();
@@ -43,6 +45,7 @@ void lifecycle_init(void)
 
 	g_phase = PHASE_BOOT_CONFIG;
 	s_ap_client_count = 0;
+	s_phase_timer_expired = false;
 
 	const esp_timer_create_args_t timer_args = {
 	    .callback = &phase_timer_callback,
@@ -71,5 +74,12 @@ void lifecycle_set_phase(lifecycle_phase_t phase)
 
 void lifecycle_set_ap_client_count(uint8_t count)
 {
+	xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
 	s_ap_client_count = count;
+	if (s_ap_client_count == 0 && s_phase_timer_expired &&
+	    g_phase == PHASE_BOOT_CONFIG) {
+		g_phase = PHASE_NORMAL_RUN;
+		notify_display();
+	}
+	xSemaphoreGive(g_phase_mutex);
 }
