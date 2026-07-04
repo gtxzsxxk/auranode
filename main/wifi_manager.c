@@ -130,26 +130,33 @@ esp_err_t wifi_manager_init(void)
 	ESP_ERROR_CHECK(esp_netif_init());
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 
-	s_ap_netif = esp_netif_create_default_wifi_ap();
-	s_sta_netif = esp_netif_create_default_wifi_sta();
+	ESP_ERROR_CHECK(esp_event_handler_instance_register(
+	    WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
+	ESP_ERROR_CHECK(esp_event_handler_instance_register(
+	    IP_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
 
 	wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
 	ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
 	build_ap_ssid(g_network_state.ap_ssid, sizeof(g_network_state.ap_ssid));
 
-	wifi_config_t ap_config = {0};
+	wifi_config_t ap_config = {
+	    .ap =
+		{
+		    .ssid_len = (uint8_t)strlen(g_network_state.ap_ssid),
+		    .channel = 6,
+		    .max_connection = 4,
+		    .authmode = WIFI_AUTH_WPA2_PSK,
+		    .pmf_cfg = {.required = false},
+		},
+	};
 	strlcpy((char *)ap_config.ap.ssid, g_network_state.ap_ssid,
 		sizeof(ap_config.ap.ssid));
-	ap_config.ap.ssid_len = (uint8_t)strlen(g_network_state.ap_ssid);
-	ap_config.ap.channel = 6;
-	ap_config.ap.max_connection = 4;
 
 	const char *password = AP_DEFAULT_PASSWORD;
 	if (password[0] != '\0') {
 		strlcpy((char *)ap_config.ap.password, password,
 			sizeof(ap_config.ap.password));
-		ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
 	} else {
 		ap_config.ap.authmode = WIFI_AUTH_OPEN;
 	}
@@ -165,20 +172,15 @@ esp_err_t wifi_manager_init(void)
 	};
 	ESP_ERROR_CHECK(esp_wifi_set_country(&country));
 
+	s_ap_netif = esp_netif_create_default_wifi_ap();
+	s_sta_netif = esp_netif_create_default_wifi_sta();
+
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
 	ESP_ERROR_CHECK(esp_wifi_start());
-	ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(78));
-	ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
-	ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20));
 
 	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 	g_network_state.ap_active = true;
 	xSemaphoreGive(g_network_state_mutex);
-
-	ESP_ERROR_CHECK(esp_event_handler_instance_register(
-	    WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
-	ESP_ERROR_CHECK(esp_event_handler_instance_register(
-	    IP_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
 
 	ESP_LOGI(TAG, "WiFi APSTA started, SSID=%s", g_network_state.ap_ssid);
 	return ESP_OK;
