@@ -5,6 +5,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "nvs_config.h"
+#include "string_utils.h"
 #include "thermometer_icon.xbm"
 #include "u8g2.h"
 #include "uplink_task.h"
@@ -18,6 +20,12 @@
 #define FONT_SMALL	 u8g2_font_6x12_tf
 #define FONT_BODY	 u8g2_font_6x10_tf
 #define TOP_BAR_CENTRE_Y 8
+
+#define OLED_WIDTH  128
+#define BODY_MARGIN 4
+#define MAX_LINE_BYTES                                         \
+	(7 + WIFI_SSID_LEN + 1) /* longest prefix + SSID + NUL \
+				 */
 
 /* Body text baseline positions. Status bar is at y=0..12, so the first
  * body line starts well below it. Last line stays inside the 64 px canvas.
@@ -82,19 +90,24 @@ static void draw_status_bar(uint8_t page_index, bool sta_connected)
 	draw_page_dots(55, TOP_BAR_CENTRE_Y, page_index, 4);
 }
 
-static void truncate(char *out, const char *in, size_t max_len)
+static void draw_safe_label(const char *prefix, const char *value, uint8_t x,
+			    uint8_t y, u8g2_uint_t max_width_px)
 {
-	if (in == NULL) {
-		out[0] = '\0';
-		return;
+	char line[MAX_LINE_BYTES];
+	char tmp[WIFI_SSID_LEN];
+
+	if (value == NULL || value[0] == '\0') {
+		snprintf(line, sizeof(line), "%sN/A", prefix);
+	} else if (!string_is_basic_latin(value)) {
+		snprintf(line, sizeof(line), "%s[non-ASCII]", prefix);
+	} else {
+		string_utf8_safe_copy(tmp, value, sizeof(tmp));
+		snprintf(line, sizeof(line), "%s%s", prefix, tmp);
 	}
-	size_t len = strlen(in);
-	if (len < max_len) {
-		strcpy(out, in);
-		return;
-	}
-	memcpy(out, in, max_len - 1);
-	out[max_len - 1] = '\0';
+
+	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+				   max_width_px);
+	u8g2_DrawStr(&u8g2, x, y, line);
 }
 
 static void draw_centered_text(const char *str, uint8_t y)
@@ -178,7 +191,7 @@ static void render_home_page(const sensor_data_t *data)
 
 static void render_network_page(const network_state_t *net)
 {
-	char line[40];
+	char line[MAX_LINE_BYTES];
 	const char *mode;
 
 	if (net->ap_active && net->sta_connected)
@@ -197,19 +210,10 @@ static void render_network_page(const network_state_t *net)
 	snprintf(line, sizeof(line), "Mode: %s", mode);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
 
-	if (net->ap_ssid[0] != '\0')
-		snprintf(line, sizeof(line), "AP: %s", net->ap_ssid);
-	else
-		snprintf(line, sizeof(line), "AP: N/A");
-	truncate(line, line, 21);
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
-
-	if (net->sta_ssid[0] != '\0')
-		snprintf(line, sizeof(line), "STA: %s", net->sta_ssid);
-	else
-		snprintf(line, sizeof(line), "STA: N/A");
-	truncate(line, line, 21);
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
+	draw_safe_label("AP: ", net->ap_ssid, 4, BODY_LINE_3,
+			OLED_WIDTH - 2 * BODY_MARGIN);
+	draw_safe_label("STA: ", net->sta_ssid, 4, BODY_LINE_4,
+			OLED_WIDTH - 2 * BODY_MARGIN);
 
 	if (net->sta_connected)
 		snprintf(line, sizeof(line), "%s  %d dBm", net->sta_ip,
@@ -219,14 +223,16 @@ static void render_network_page(const network_state_t *net)
 			 net->sta_ip[0] != '\0' ? net->sta_ip : "192.168.4.1");
 	else
 		snprintf(line, sizeof(line), "IP: N/A");
-	truncate(line, line, 21);
+	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+				   OLED_WIDTH - 2 * BODY_MARGIN);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
 }
 
 static void render_setup_page(lifecycle_phase_t phase,
 			      const network_state_t *net)
 {
-	char line[40];
+	char line[MAX_LINE_BYTES];
+	char hostname[WIFI_SSID_LEN + sizeof(".local")];
 	const char *ip = net->sta_ip[0] != '\0' ? net->sta_ip : "192.168.4.1";
 
 	(void)phase;
@@ -235,19 +241,21 @@ static void render_setup_page(lifecycle_phase_t phase,
 
 	draw_centered_text("Setup", BODY_LINE_1);
 
-	snprintf(line, sizeof(line), "WiFi: ");
-	truncate(line + 6, net->ap_ssid, 21 - 6);
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
+	draw_safe_label("WiFi: ", net->ap_ssid, 4, BODY_LINE_2,
+			OLED_WIDTH - 2 * BODY_MARGIN);
 
 	snprintf(line, sizeof(line), "Pass: openair123");
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
 
 	snprintf(line, sizeof(line), "IP: %s", ip);
-	truncate(line, line, 21);
+	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+				   OLED_WIDTH - 2 * BODY_MARGIN);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
 
-	snprintf(line, sizeof(line), "%s.local", net->ap_ssid);
-	truncate(line, line, 21);
+	snprintf(hostname, sizeof(hostname), "%s.local", net->ap_ssid);
+	string_utf8_safe_copy(line, hostname, sizeof(line));
+	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+				   OLED_WIDTH - 2 * BODY_MARGIN);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
 }
 
@@ -283,6 +291,8 @@ static void render_data_link_page(void)
 	draw_centered_text("Data Link", BODY_LINE_1);
 
 	snprintf(line, sizeof(line), "Mode: %s", state.mode);
+	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+				   OLED_WIDTH - 2 * BODY_MARGIN);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
 
 	snprintf(line, sizeof(line), "State: %s", state_str);
