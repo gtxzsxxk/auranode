@@ -109,21 +109,14 @@ static void draw_centered_text(const char *str, uint8_t y)
 display_page_t display_pages_next(lifecycle_phase_t phase,
 				  display_page_t current)
 {
-	if (phase == PHASE_BOOT_CONFIG) {
-		switch (current) {
-		case PAGE_HOME:
-			return PAGE_NETWORK;
-		case PAGE_NETWORK:
-			return PAGE_SETUP;
-		case PAGE_SETUP:
-		default:
-			return PAGE_HOME;
-		}
-	}
+	(void)phase;
+
 	switch (current) {
 	case PAGE_HOME:
 		return PAGE_NETWORK;
 	case PAGE_NETWORK:
+		return PAGE_SETUP;
+	case PAGE_SETUP:
 		return PAGE_DATA_LINK;
 	case PAGE_DATA_LINK:
 	default:
@@ -136,7 +129,7 @@ uint32_t display_pages_dwell_ms(lifecycle_phase_t phase, display_page_t current)
 	if (phase == PHASE_BOOT_CONFIG) {
 		return (current == PAGE_HOME) ? 5000 : 2500;
 	}
-	return (current == PAGE_HOME) ? 10000 : 2500;
+	return (current == PAGE_HOME) ? 10000 : 2000;
 }
 
 static void render_home_page(const sensor_data_t *data)
