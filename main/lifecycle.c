@@ -1,5 +1,6 @@
 #include "lifecycle.h"
 
+#include "display.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
@@ -17,7 +18,8 @@ static void notify_display(void)
 {
 	extern TaskHandle_t g_display_task_handle;
 	if (g_display_task_handle != NULL)
-		xTaskNotifyGive(g_display_task_handle);
+		xTaskNotify(g_display_task_handle, DISPLAY_NOTIFY_PHASE,
+			    eSetBits);
 }
 
 static void phase_timer_callback(void *arg)

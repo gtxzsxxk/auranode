@@ -19,6 +19,9 @@ extern "C" {
 
 #define OLED_I2C_ADDR 0x3C
 
+#define DISPLAY_NOTIFY_DATA  (1U << 0)
+#define DISPLAY_NOTIFY_PHASE (1U << 1)
+
 /**
  * @brief Sensor data shared between SCD41 reader and display tasks.
  */

@@ -63,10 +63,11 @@ static void draw_page_dots(uint8_t x, uint8_t y, uint8_t current, uint8_t total)
 	}
 }
 
-static void draw_status_bar(void)
+static void draw_status_bar(uint8_t page_index)
 {
 	draw_wifi_icon(false);
 	draw_battery_icon(true);
+	draw_page_dots(55, TOP_BAR_CENTRE_Y, page_index, 4);
 }
 
 static void truncate(char *out, const char *in, size_t max_len)
@@ -120,8 +121,6 @@ uint32_t display_pages_dwell_ms(lifecycle_phase_t phase, display_page_t current)
 static void render_home_page(const sensor_data_t *data)
 {
 	char buf[32];
-
-	u8g2_ClearBuffer(&u8g2);
 
 	u8g2_SetFont(&u8g2, FONT_SMALL);
 	u8g2_DrawStr(&u8g2, 4, 28, "CO2");
@@ -235,7 +234,7 @@ void display_pages_render(display_page_t page, lifecycle_phase_t phase,
 {
 	u8g2_ClearBuffer(&u8g2);
 
-	draw_status_bar();
+	draw_status_bar((uint8_t)page);
 
 	switch (page) {
 	case PAGE_HOME:
@@ -253,8 +252,6 @@ void display_pages_render(display_page_t page, lifecycle_phase_t phase,
 	default:
 		break;
 	}
-
-	draw_page_dots(104, 56, (uint8_t)page, 4);
 
 	u8g2_SendBuffer(&u8g2);
 }

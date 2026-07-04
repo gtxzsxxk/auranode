@@ -80,7 +80,9 @@ static void scd41_reader_task(void *pvParameters)
 				xSemaphoreGive(g_sensor_data_mutex);
 
 				if (g_display_task_handle != NULL) {
-					xTaskNotifyGive(g_display_task_handle);
+					xTaskNotify(g_display_task_handle,
+						    DISPLAY_NOTIFY_DATA,
+						    eSetBits);
 				}
 			} else {
 				ESP_LOGE(TAG, "Read measurement failed: %s",

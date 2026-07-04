@@ -244,10 +244,13 @@ void display_task(void *pvParameters)
 
 	while (1) {
 		uint32_t dwell = display_pages_dwell_ms(phase, page);
-		if (xTaskNotifyWait(0, ULONG_MAX, NULL, pdMS_TO_TICKS(dwell)) ==
-		    pdTRUE) {
-			phase = lifecycle_get_phase();
-			page = PAGE_HOME;
+		uint32_t notify_bits = 0;
+		if (xTaskNotifyWait(0, ULONG_MAX, &notify_bits,
+				    pdMS_TO_TICKS(dwell)) == pdTRUE) {
+			if (notify_bits & DISPLAY_NOTIFY_PHASE) {
+				phase = lifecycle_get_phase();
+				page = PAGE_HOME;
+			}
 		} else {
 			page = display_pages_next(phase, page);
 		}
