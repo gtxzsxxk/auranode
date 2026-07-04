@@ -16,3 +16,4 @@ dependencies:
   #   public: true
   nixy4/u8g2: ^0.1.4
   espressif/mdns: '*'
+  espressif/mqtt: '*'
