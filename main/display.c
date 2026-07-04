@@ -242,18 +242,36 @@ void display_task(void *pvParameters)
 	display_pages_render(page, phase, &sensor, &net);
 	sh1106_clear_extra_columns();
 
+	TickType_t next_switch =
+	    xTaskGetTickCount() +
+	    pdMS_TO_TICKS(display_pages_dwell_ms(phase, page));
+
 	while (1) {
-		uint32_t dwell = display_pages_dwell_ms(phase, page);
+		TickType_t now = xTaskGetTickCount();
+		TickType_t timeout = 0;
+		if (next_switch > now)
+			timeout = next_switch - now;
+
 		uint32_t notify_bits = 0;
-		if (xTaskNotifyWait(0, ULONG_MAX, &notify_bits,
-				    pdMS_TO_TICKS(dwell)) == pdTRUE) {
-			if (notify_bits & DISPLAY_NOTIFY_PHASE) {
-				phase = lifecycle_get_phase();
-				page = PAGE_HOME;
-			}
-		} else {
+		BaseType_t notified =
+		    xTaskNotifyWait(0, ULONG_MAX, &notify_bits, timeout);
+
+		if (notified == pdTRUE &&
+		    (notify_bits & DISPLAY_NOTIFY_PHASE)) {
+			phase = lifecycle_get_phase();
+			page = PAGE_HOME;
+			next_switch =
+			    xTaskGetTickCount() +
+			    pdMS_TO_TICKS(display_pages_dwell_ms(phase, page));
+		} else if (notified == pdFALSE) {
 			page = display_pages_next(phase, page);
+			next_switch =
+			    xTaskGetTickCount() +
+			    pdMS_TO_TICKS(display_pages_dwell_ms(phase, page));
 		}
+		/* DATA notification falls through: just re-render
+		 * the current page without touching the switch timer.
+		 */
 
 		xSemaphoreTake(g_sensor_data_mutex, portMAX_DELAY);
 		sensor = g_sensor_data;
