@@ -115,7 +115,7 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 	}
 
 	err =
-	    load_str(handle, "uplink_device_name", cfg->uplink_device_name,
+	    load_str(handle, "uplink_dev_name", cfg->uplink_device_name,
 		     sizeof(cfg->uplink_device_name), cfg->uplink_device_name);
 	if (err != ESP_OK)
 		goto out;
@@ -202,8 +202,7 @@ esp_err_t nvs_config_save(const auranode_config_t *cfg)
 		return err;
 	}
 
-	err =
-	    nvs_set_str(handle, "uplink_device_name", cfg->uplink_device_name);
+	err = nvs_set_str(handle, "uplink_dev_name", cfg->uplink_device_name);
 	if (err != ESP_OK)
 		goto out;
 	err = nvs_set_str(handle, "wifi_ssid", cfg->wifi_ssid);
