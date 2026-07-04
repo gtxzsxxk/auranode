@@ -7,6 +7,7 @@
 
 #define TAG		       "lifecycle"
 #define BOOT_CONFIG_TIMEOUT_MS (3 * 60 * 1000)
+#define BOOT_CONFIG_TIMEOUT_US (BOOT_CONFIG_TIMEOUT_MS * 1000ULL)
 
 lifecycle_phase_t g_phase;
 SemaphoreHandle_t g_phase_mutex;
@@ -49,7 +50,7 @@ void lifecycle_init(void)
 	};
 	ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_phase_timer));
 	ESP_ERROR_CHECK(
-	    esp_timer_start_once(s_phase_timer, BOOT_CONFIG_TIMEOUT_MS));
+	    esp_timer_start_once(s_phase_timer, BOOT_CONFIG_TIMEOUT_US));
 }
 
 lifecycle_phase_t lifecycle_get_phase(void)
