@@ -4,8 +4,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lifecycle.h"
+#include "nvs_config.h"
 #include "scd41.h"
 #include "sdkconfig.h"
+#include "system_commands.h"
+#include "web_server.h"
 #include "wifi_manager.h"
 
 #include <stdio.h>
@@ -102,6 +105,9 @@ void app_main(void)
 
 	lifecycle_init();
 
+	ESP_ERROR_CHECK(nvs_config_init());
+	system_commands_init();
+
 	i2c_master_bus_config_t i2c_mst_config = {
 	    .i2c_port = I2C_NUM_0,
 	    .sda_io_num = SCD41_SDA_GPIO,
@@ -144,6 +150,14 @@ void app_main(void)
 	err = wifi_manager_init();
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init WiFi manager: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	err = web_server_start();
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to start web server: %s",
 			 esp_err_to_name(err));
 		i2c_del_master_bus(bus_handle);
 		return;

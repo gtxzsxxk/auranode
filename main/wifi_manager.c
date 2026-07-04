@@ -10,7 +10,7 @@
 #include "lifecycle.h"
 #include "lwip/ip4_addr.h"
 #include "mdns_manager.h"
-#include "nvs_flash.h"
+#include "nvs_config.h"
 #include "string.h"
 
 #define TAG "wifi_manager"
@@ -119,14 +119,6 @@ esp_err_t wifi_manager_init(void)
 
 	memset(&g_network_state, 0, sizeof(g_network_state));
 
-	esp_err_t err = nvs_flash_init();
-	if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
-	    err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-		ESP_ERROR_CHECK(nvs_flash_erase());
-		err = nvs_flash_init();
-	}
-	ESP_ERROR_CHECK(err);
-
 	ESP_ERROR_CHECK(esp_netif_init());
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 
@@ -177,6 +169,40 @@ esp_err_t wifi_manager_init(void)
 
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
 	ESP_ERROR_CHECK(esp_wifi_start());
+
+	/* Boost AP TX power: 52 x 0.25 dBm = 13 dBm. This makes the SSID
+	 * visible on phones that otherwise cannot detect the C3 SuperMini AP.
+	 */
+	ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(52));
+
+	{
+		auranode_config_t cfg;
+
+		if (nvs_config_load(&cfg) == ESP_OK &&
+		    cfg.wifi_ssid[0] != '\0') {
+			wifi_config_t sta_config = {0};
+
+			strlcpy((char *)sta_config.sta.ssid, cfg.wifi_ssid,
+				sizeof(sta_config.sta.ssid));
+			strlcpy((char *)sta_config.sta.password, cfg.wifi_pass,
+				sizeof(sta_config.sta.password));
+			ESP_ERROR_CHECK(
+			    esp_wifi_set_config(WIFI_IF_STA, &sta_config));
+
+			xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+			strlcpy(g_network_state.sta_ssid, cfg.wifi_ssid,
+				sizeof(g_network_state.sta_ssid));
+			xSemaphoreGive(g_network_state_mutex);
+
+			ESP_LOGI(TAG, "Connecting to saved STA SSID: %s",
+				 cfg.wifi_ssid);
+			esp_err_t conn_err = esp_wifi_connect();
+			if (conn_err != ESP_OK) {
+				ESP_LOGE(TAG, "esp_wifi_connect failed: %s",
+					 esp_err_to_name(conn_err));
+			}
+		}
+	}
 
 	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 	g_network_state.ap_active = true;
