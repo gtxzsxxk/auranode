@@ -142,7 +142,7 @@ esp_err_t wifi_manager_init(void)
 	strlcpy((char *)ap_config.ap.ssid, g_network_state.ap_ssid,
 		sizeof(ap_config.ap.ssid));
 	ap_config.ap.ssid_len = (uint8_t)strlen(g_network_state.ap_ssid);
-	ap_config.ap.channel = 1;
+	ap_config.ap.channel = 6;
 	ap_config.ap.max_connection = 4;
 
 	const char *password = AP_DEFAULT_PASSWORD;
@@ -167,6 +167,9 @@ esp_err_t wifi_manager_init(void)
 
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
 	ESP_ERROR_CHECK(esp_wifi_start());
+	ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(78));
+	ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+	ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20));
 
 	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 	g_network_state.ap_active = true;
