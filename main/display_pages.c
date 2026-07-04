@@ -3,9 +3,11 @@
 #include "battery_icon.xbm"
 #include "droplet_icon.xbm"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "thermometer_icon.xbm"
 #include "u8g2.h"
+#include "uplink_task.h"
 #include "wifi_icon.xbm"
 
 #include <stdio.h>
@@ -258,19 +260,75 @@ static void render_setup_page(lifecycle_phase_t phase,
 
 static void render_data_link_page(void)
 {
+	uplink_public_state_t state = uplink_get_state();
+	const char *state_str;
+	char line[40];
+	uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+	uint32_t elapsed_ms =
+	    state.last_success_ms > 0 ? now_ms - state.last_success_ms : 0;
+
+	switch (state.state) {
+	case UPLINK_STATE_OFF:
+		state_str = "Off";
+		break;
+	case UPLINK_STATE_DISCONNECTED:
+		state_str = "Disconnected";
+		break;
+	case UPLINK_STATE_CONNECTING:
+		state_str = "Connecting";
+		break;
+	case UPLINK_STATE_CONNECTED:
+		state_str = "Connected";
+		break;
+	default:
+		state_str = "Unknown";
+		break;
+	}
+
 	u8g2_SetFont(&u8g2, FONT_BODY);
 
 	draw_centered_text("Data Link", BODY_LINE_1);
 
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, "Mode: Off");
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, "State: N/A");
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, "Last: --");
+	snprintf(line, sizeof(line), "Mode: %s", state.mode);
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
+
+	snprintf(line, sizeof(line), "State: %s", state_str);
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
+
+	if (state.last_success_ms > 0)
+		snprintf(line, sizeof(line), "Last: %lu s ago",
+			 (unsigned long)(elapsed_ms / 1000));
+	else
+		snprintf(line, sizeof(line), "Last: --");
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
+
+	snprintf(line, sizeof(line), "Interval: %lu s",
+		 (unsigned long)state.interval_s);
+	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
+}
+
+static void render_sensor_error_page(void)
+{
+	u8g2_SetFont(&u8g2, FONT_MEDIUM);
+	draw_centered_text("SENSOR ERROR", 28);
+	u8g2_SetFont(&u8g2, FONT_SMALL);
+	draw_centered_text("Check SCD41 wiring", 40);
 }
 
 void display_pages_render(display_page_t page, lifecycle_phase_t phase,
 			  const sensor_data_t *sensor, network_state_t *net)
 {
+	(void)phase;
+
 	u8g2_ClearBuffer(&u8g2);
+
+	if (g_sensor_fault) {
+		net->rssi = wifi_manager_get_rssi();
+		draw_status_bar((uint8_t)page, net->sta_connected);
+		render_sensor_error_page();
+		u8g2_SendBuffer(&u8g2);
+		return;
+	}
 
 	net->rssi = wifi_manager_get_rssi();
 	draw_status_bar((uint8_t)page, net->sta_connected);

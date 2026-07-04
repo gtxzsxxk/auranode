@@ -36,6 +36,7 @@ typedef struct {
 extern sensor_data_t g_sensor_data;
 extern SemaphoreHandle_t g_sensor_data_mutex;
 extern TaskHandle_t g_display_task_handle;
+extern volatile bool g_sensor_fault;
 
 /**
  * @brief Initialize u8g2 and the SH1106 OLED.

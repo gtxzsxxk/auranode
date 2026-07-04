@@ -8,6 +8,7 @@
 #include "scd41.h"
 #include "sdkconfig.h"
 #include "system_commands.h"
+#include "uplink_task.h"
 #include "web_server.h"
 #include "wifi_manager.h"
 
@@ -25,6 +26,7 @@ static void scd41_reader_task(void *pvParameters)
 {
 	i2c_master_dev_handle_t scd41_dev =
 	    (i2c_master_dev_handle_t)pvParameters;
+	int consecutive_failures = 0;
 
 	/* Wait for SCD4x power-up (datasheet: up to 1000 ms). */
 	vTaskDelay(pdMS_TO_TICKS(1000));
@@ -43,6 +45,7 @@ static void scd41_reader_task(void *pvParameters)
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to start periodic measurement: %s",
 			 esp_err_to_name(err));
+		g_sensor_fault = true;
 		vTaskDelete(NULL);
 	}
 
@@ -70,6 +73,9 @@ static void scd41_reader_task(void *pvParameters)
 			err = scd41_read_measurement(scd41_dev, &co2_ppm,
 						     &temperature_c, &rh_pct);
 			if (err == ESP_OK) {
+				consecutive_failures = 0;
+				g_sensor_fault = false;
+
 				printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
 				       co2_ppm, temperature_c, rh_pct);
 				fflush(stdout);
@@ -90,9 +96,20 @@ static void scd41_reader_task(void *pvParameters)
 			} else {
 				ESP_LOGE(TAG, "Read measurement failed: %s",
 					 esp_err_to_name(err));
+				consecutive_failures++;
 			}
 		} else {
 			ESP_LOGW(TAG, "Sensor data not ready");
+			consecutive_failures++;
+		}
+
+		if (consecutive_failures >= 5 && !g_sensor_fault) {
+			g_sensor_fault = true;
+			ESP_LOGE(TAG, "Sensor fault detected");
+			if (g_display_task_handle != NULL) {
+				xTaskNotify(g_display_task_handle,
+					    DISPLAY_NOTIFY_DATA, eSetBits);
+			}
 		}
 
 		vTaskDelay(pdMS_TO_TICKS(5000));
@@ -161,6 +178,19 @@ void app_main(void)
 			 esp_err_to_name(err));
 		i2c_del_master_bus(bus_handle);
 		return;
+	}
+
+	{
+		auranode_config_t cfg;
+
+		err = nvs_config_load(&cfg);
+		if (err != ESP_OK) {
+			ESP_LOGW(TAG,
+				 "Failed to load config: %s, using defaults",
+				 esp_err_to_name(err));
+			nvs_config_load_default(&cfg);
+		}
+		uplink_task_start(&cfg);
 	}
 
 	BaseType_t display_task_created =
