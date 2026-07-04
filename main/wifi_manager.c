@@ -155,6 +155,16 @@ esp_err_t wifi_manager_init(void)
 	}
 
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+
+	wifi_country_t country = {
+	    .cc = "CN",
+	    .schan = 1,
+	    .nchan = 13,
+	    .max_tx_power = 20,
+	    .policy = WIFI_COUNTRY_POLICY_MANUAL,
+	};
+	ESP_ERROR_CHECK(esp_wifi_set_country(&country));
+
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
 	ESP_ERROR_CHECK(esp_wifi_start());
 
