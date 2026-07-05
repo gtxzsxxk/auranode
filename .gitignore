@@ -1,3 +1,6 @@
+# Test CA private keys (development only)
+certs/*.key
+
 # ESP-IDF build output
 /build/
 

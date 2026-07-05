@@ -1,0 +1,17 @@
+key,type,encoding,value
+storage,namespace,,
+uplink_dev_name,data,string,
+wifi_ssid,data,string,
+wifi_pass,data,string,
+uplink_mode,data,string,none
+uplink_intval_s,data,u16,30
+mqtt_host,data,string,
+mqtt_port,data,u16,1883
+mqtt_user,data,string,
+mqtt_pass,data,string,
+mqtt_topic,data,string,
+ap_password,data,string,
+http_url,data,string,
+http_insec,data,u8,0
+device_cert,file,string,build/device_cert.pem
+device_key,file,string,build/device_key.pem
