@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The SCD41 I²C driver, 5-second UART reader task, and SH1106 OLED home-page UI are implemented. The OLED home-page design is approved and documented in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
+AuraNode is an ESP-IDF firmware project for an ESP32-C3-based environmental data node. The goal is to read CO₂, temperature, and humidity from a Sensirion SCD41 sensor and display the values on a 1.3" OLED screen. The firmware also runs a Wi-Fi AP+STA manager, a gzipped single-page web dashboard with a REST API, an mDNS responder, and an MQTT/ThingsBoard telemetry uplink task. The SCD41 I²C driver, 5-second UART reader task, and SH1106 OLED home-page UI are implemented. The OLED home-page design is approved and documented in `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
 
 Hardware reference material lives under `docs/`:
 
@@ -93,7 +93,7 @@ The project follows the standard ESP-IDF component layout:
 
 - `CMakeLists.txt` — project entry point; imports ESP-IDF and enables minimal build.
 - `main/` — the application component.
-  - `main/CMakeLists.txt` — registers `auranode_main.c`, `scd41.c`, `display.c`, `display_pages.c`, `lifecycle.c`, `wifi_manager.c`, `mdns_manager.c`, `nvs_config.c`, `system_commands.c`, `web_server.c`, and `uplink_task.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c`, `esp_wifi`, `esp_netif`, `esp_event`, `nvs_flash`, `mdns`, `efuse`, `esp_http_server`, and the external `nixy4__u8g2` component.
+  - `main/CMakeLists.txt` — registers `auranode_main.c`, `scd41.c`, `display.c`, `display_pages.c`, `lifecycle.c`, `wifi_manager.c`, `mdns_manager.c`, `nvs_config.c`, `system_commands.c`, `web_server.c`, `uplink_task.c`, and `string_utils.c`; declares private dependencies (`spi_flash`) and `esp_driver_i2c`, `nixy4__u8g2`, `esp_timer`, `esp_wifi`, `esp_netif`, `esp_event`, `nvs_flash`, `mdns`, `efuse`, `esp_http_server`, and `mqtt`. It also configures `main/config/wifi_config.h.inc` into `main/config/generated_config.h` to supply build-time defaults such as `AP_DEFAULT_PASSWORD`.
   - `main/auranode_main.c` — current `app_main()` entry point; creates the I²C bus on GPIO8/9, the `scd41_reader_task`, the `display_task`, the WiFi manager, the HTTP server, and the uplink task.
   - `main/scd41.h` / `main/scd41.c` — SCD41 I²C driver with CRC-8 and data parsing.
   - `main/display.h` / `main/display.c` — SH1106 OLED driver and page-rendering framework using u8g2; shares the I²C bus with SCD41.
@@ -123,7 +123,8 @@ The runtime architecture is a FreeRTOS application started from `app_main()`. Th
 - Target chip: **ESP32-C3** (RISC-V, single-core). Do not assume Xtensa features or dual-core APIs.
 - The build directory is already populated from a previous build. Run `idf.py fullclean` if the target or `sdkconfig` changes substantially.
 - The project name in `CMakeLists.txt` is `auranode`.
-- The external `nixy4/u8g2` component (v0.1.4) is missing `esp_driver_gpio` in its `REQUIRES`. After any operation that re-downloads managed components (`idf.py fullclean`, fresh clone, etc.), apply the local patch with `./tools/apply_u8g2_patch.sh` before building.
+- NVS keys used for persistent config: `uplink_dev_name` (was `device_name` in older firmware), `uplink_intval_s`, `wifi_ssid`, `wifi_pass`, `uplink_mode`, `tb_host`, `tb_token`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`, `mqtt_topic`. On load, if `uplink_dev_name` is missing, the firmware migrates the value stored under the legacy key `device_name`.
+- The external `nixy4/u8g2` component (v0.1.4), `espressif/mdns`, and `espressif/mqtt` are declared in `main/idf_component.yml` and downloaded by the ESP-IDF Component Manager. The `nixy4/u8g2` component is missing `esp_driver_gpio` in its `REQUIRES`; after any operation that re-downloads managed components (`idf.py fullclean`, fresh clone, etc.), apply the local patch with `./tools/apply_u8g2_patch.sh` before building. `esp_driver_gpio` is therefore injected by the patched `nixy4__u8g2` component rather than declared directly in `main/CMakeLists.txt`.
 
 ## Knowledge base maintenance
 

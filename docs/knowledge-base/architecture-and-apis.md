@@ -41,7 +41,6 @@ i2c_master_bus_config_t i2c_mst_config = {
     .trans_queue_depth = 0,
     .flags = {
         .enable_internal_pullup = true,
-        .allow_pd = false,
     },
 };
 ```
@@ -92,7 +91,7 @@ gpio_config(&cfg);
 gpio_set_level(GPIO_NUM_X, 1);
 ```
 
-Use GPIO for any reset/power-control lines (e.g. OLED RES#, sensor power switch). The I2C driver configures SCL/SDA internally when the pins are passed in `i2c_master_bus_config_t`.
+No GPIO reset or power-control lines are currently used for the OLED or the sensor; the I2C driver configures SCL/SDA internally when the pins are passed in `i2c_master_bus_config_t`.
 
 ## FreeRTOS patterns
 
@@ -138,9 +137,14 @@ Keep callbacks short and non-blocking. Use a task notification or semaphore to w
 When implementing drivers, update `main/CMakeLists.txt`:
 
 ```cmake
-idf_component_register(SRCS "auranode_main.c"
+idf_component_register(SRCS "auranode_main.c" "scd41.c" "display.c"
+                           "display_pages.c" "lifecycle.c" "wifi_manager.c"
+                           "mdns_manager.c" "nvs_config.c" "system_commands.c"
+                           "web_server.c" "uplink_task.c" "string_utils.c"
                        PRIV_REQUIRES spi_flash
-                       REQUIRES esp_driver_i2c esp_timer)
+                       REQUIRES esp_driver_i2c nixy4__u8g2 esp_timer
+                                esp_wifi esp_netif esp_event nvs_flash
+                                mdns efuse esp_http_server mqtt)
 ```
 
 (Adjust based on the actual implementation.)
@@ -148,16 +152,20 @@ idf_component_register(SRCS "auranode_main.c"
 ## OLED display driver
 
 For the 1.3" SH1106 OLED, we use **u8g2** as an external component from the
-Espressif Component Registry:
+Espressif Component Registry. The manifest is `main/idf_component.yml`:
 
-```bash
-idf.py add-dependency "olikraus/u8g2^2.35.19"
+```yaml
+dependencies:
+  idf: ">=4.1.0"
+  nixy4/u8g2: ^0.1.4
+  espressif/mdns: '*'
+  espressif/mqtt: '*'
 ```
 
-Then add `u8g2` to `REQUIRES` in `main/CMakeLists.txt`:
+Then add `nixy4__u8g2` to `REQUIRES` in `main/CMakeLists.txt`:
 
 ```cmake
-REQUIRES esp_driver_i2c u8g2
+REQUIRES esp_driver_i2c nixy4__u8g2
 ```
 
 u8g2 setup for the 128×64 SH1106 module:
@@ -167,8 +175,8 @@ u8g2 setup for the 128×64 SH1106 module:
 
 static u8g2_t u8g2;
 
-u8g2_Setup_sh1106_i2c_128x64_noname_f(
-    &u8g2, U8G2_R0,
+u8g2_Setup_sh1106_i2c_128x64_winstar_f(
+    &u8g2, U8G2_R2,
     u8x8_byte_hw_i2c,
     u8x8_gpio_and_delay);
 u8g2_InitDisplay(&u8g2);
@@ -177,11 +185,80 @@ u8g2_SetPowerSave(&u8g2, 0);
 
 The byte-level callback `u8x8_byte_hw_i2c` forwards u8g2 transactions to
 ESP-IDF's `i2c_master_transmit`, reusing the same bus handle already created for
-the SCD41. The OLED slave address is `0x3C`.
+the SCD41. The OLED slave address is probed at both `0x3C` and `0x3D`; whichever
+responds first is used.
+
+The `nixy4/u8g2` component is missing `esp_driver_gpio` in its `REQUIRES`. Run
+`./tools/apply_u8g2_patch.sh` after re-downloading managed components so that
+`esp_driver_gpio` is injected correctly.
 
 ESP-IDF v6.0.2 also bundles `esp_lcd` with a native SSD1306 panel driver, but it
 does not support SH1106 out of the box. See the full home-page design spec at
 `docs/superpowers/specs/2026-07-02-oled-home-page-design.md`.
+
+## Lifecycle phase management
+
+`main/lifecycle.c` manages the boot-config vs. normal-run phase:
+
+- `PHASE_BOOT_CONFIG` — the device starts in this phase. It runs the AP+STA bootstrap for up to 3 minutes while the user can connect to the provisioning AP and configure Wi-Fi/uplink settings.
+- `PHASE_NORMAL_RUN` — entered when the 3-minute timer expires, when the last AP client disconnects after the timer expired, or when the firmware decides bootstrap is complete.
+
+Key functions:
+
+- `lifecycle_init()` — creates the phase mutex and starts the one-shot 3-minute `esp_timer`.
+- `lifecycle_get_phase()` / `lifecycle_set_phase()` — read/write the current phase under a mutex.
+- `lifecycle_set_ap_client_count(uint8_t count)` — notifies the lifecycle module of AP client connect/disconnect events.
+
+The phase is exposed to `display.c` via a task notification so the OLED can switch pages accordingly.
+
+## Wi-Fi manager stop APIs
+
+`main/wifi_manager.c` exposes two stop functions in addition to `wifi_manager_init()`:
+
+- `wifi_manager_stop_ap()` — disables the AP. If the current mode is `APSTA`, it transitions to `STA` and reconnects.
+- `wifi_manager_stop_sta()` — disables the STA. If the current mode is `APSTA`, it transitions to `AP`.
+
+These are used by `lifecycle.c` to tear down the bootstrap interfaces when boot-config ends.
+
+## String utilities
+
+`main/string_utils.c` provides small helpers used for safe OLED rendering and form handling:
+
+- `string_utf8_safe_copy(char *out, const char *in, size_t dest_size)` — copies at most `dest_size - 1` bytes, never splitting a UTF-8 multi-byte sequence.
+- `string_utf8_truncate_bytes(char *out, const char *in, size_t max_bytes)` — truncates to `max_bytes` while keeping UTF-8 valid.
+- `string_utf8_truncate_width(char *out, const char *in, size_t dest_size, u8g2_t *u8g2, u8g2_uint_t max_width_px)` — truncates until the rendered string fits the given pixel width.
+- `string_is_basic_latin(const char *in)` — returns `true` if every byte is ≤ 0x7F.
+
+## Web-server field-length validation
+
+`main/web_server.c` validates the lengths of form fields in `/api/config` before saving them to NVS. The limits are derived from `nvs_config.h`:
+
+| Field | Max length (bytes) | Config field |
+|---|---|---|
+| `wifi_ssid` | 32 | `auranode_config_t.wifi_ssid` |
+| `wifi_pass` | 64 | `auranode_config_t.wifi_pass` |
+| `uplink_device_name` | 32 | `auranode_config_t.uplink_device_name` |
+| `tb_host` | 63 | `auranode_config_t.tb_host` |
+| `tb_token` | 63 | `auranode_config_t.tb_token` |
+| `mqtt_host` | 63 | `auranode_config_t.mqtt_host` |
+| `mqtt_user` | 31 | `auranode_config_t.mqtt_user` |
+| `mqtt_pass` | 63 | `auranode_config_t.mqtt_pass` |
+| `mqtt_topic` | 63 | `auranode_config_t.mqtt_topic` |
+
+Validation returns HTTP 400 if any field exceeds its limit.
+
+## NVS key map
+
+`main/nvs_config.c` stores `auranode_config_t` under the namespace `"storage"` with these keys:
+
+- `uplink_dev_name` — `uplink_device_name`
+- `uplink_intval_s` — `uplink_interval_s`
+- `wifi_ssid`, `wifi_pass`
+- `uplink_mode`
+- `tb_host`, `tb_token`
+- `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`, `mqtt_topic`
+
+Older firmware stored `uplink_device_name` under the key `device_name`. On load, if `uplink_dev_name` is not present, the firmware falls back to `device_name` and uses that value. New saves always write `uplink_dev_name`.
 
 ## References
 
