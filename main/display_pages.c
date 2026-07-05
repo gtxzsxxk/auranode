@@ -156,7 +156,11 @@ static void render_home_page(const sensor_data_t *data)
 
 	u8g2_SetFont(&u8g2, FONT_LARGE);
 	if (data->ready) {
-		snprintf(buf, sizeof(buf), "%u", data->co2_ppm);
+		if (data->co2_ppm > 9999) {
+			snprintf(buf, sizeof(buf), "9---");
+		} else {
+			snprintf(buf, sizeof(buf), "%u", data->co2_ppm);
+		}
 	} else {
 		snprintf(buf, sizeof(buf), "--");
 	}
@@ -170,10 +174,16 @@ static void render_home_page(const sensor_data_t *data)
 
 	u8g2_DrawXBM(&u8g2, 4, 48, thermometer_icon_width,
 		     thermometer_icon_height, thermometer_icon_bits);
-	if (data->ready)
-		snprintf(buf, sizeof(buf), "%.1f'C", data->temperature_c);
-	else
+	if (data->ready) {
+		if (data->temperature_c < -99.9f) {
+			snprintf(buf, sizeof(buf), "-9-.-'C");
+		} else {
+			snprintf(buf, sizeof(buf), "%.1f'C",
+				 data->temperature_c);
+		}
+	} else {
 		snprintf(buf, sizeof(buf), "--'C");
+	}
 	u8g2_DrawStr(&u8g2, 18, 61, buf);
 
 	if (data->ready)
@@ -210,22 +220,20 @@ static void render_network_page(const network_state_t *net)
 	snprintf(line, sizeof(line), "Mode: %s", mode);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
 
-	draw_safe_label("AP: ", net->ap_ssid, 4, BODY_LINE_3,
-			OLED_WIDTH - 2 * BODY_MARGIN);
-	draw_safe_label("STA: ", net->sta_ssid, 4, BODY_LINE_4,
-			OLED_WIDTH - 2 * BODY_MARGIN);
-
-	if (net->sta_connected)
-		snprintf(line, sizeof(line), "%s  %d dBm", net->sta_ip,
-			 net->rssi);
-	else if (net->ap_active)
-		snprintf(line, sizeof(line), "AP IP: %s",
-			 net->sta_ip[0] != '\0' ? net->sta_ip : "192.168.4.1");
-	else
-		snprintf(line, sizeof(line), "IP: N/A");
-	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
-				   OLED_WIDTH - 2 * BODY_MARGIN);
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
+	if (net->sta_connected) {
+		draw_safe_label("STA: ", net->sta_ssid, 4, BODY_LINE_3,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+		draw_safe_label("IP: ", net->sta_ip, 4, BODY_LINE_4,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+		snprintf(line, sizeof(line), "RSSI: %d dBm", net->rssi);
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
+	} else if (net->ap_active) {
+		draw_safe_label("AP IP: ", "192.168.4.1", 4, BODY_LINE_3,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+	} else {
+		draw_safe_label("IP: ", NULL, 4, BODY_LINE_3,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+	}
 }
 
 static void render_setup_page(lifecycle_phase_t phase,
@@ -233,7 +241,7 @@ static void render_setup_page(lifecycle_phase_t phase,
 {
 	char line[MAX_LINE_BYTES];
 	char hostname[WIFI_SSID_LEN + sizeof(".local")];
-	const char *ip = net->sta_ip[0] != '\0' ? net->sta_ip : "192.168.4.1";
+	const char *ap_ip = "192.168.4.1";
 
 	(void)phase;
 
@@ -241,22 +249,37 @@ static void render_setup_page(lifecycle_phase_t phase,
 
 	draw_centered_text("Setup", BODY_LINE_1);
 
-	draw_safe_label("WiFi: ", net->ap_ssid, 4, BODY_LINE_2,
-			OLED_WIDTH - 2 * BODY_MARGIN);
+	if (net->sta_connected) {
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, "Open in browser:");
 
-	snprintf(line, sizeof(line), "Pass: openair123");
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
+		draw_safe_label("STA IP: ", net->sta_ip, 4, BODY_LINE_3,
+				OLED_WIDTH - 2 * BODY_MARGIN);
 
-	snprintf(line, sizeof(line), "IP: %s", ip);
-	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
-				   OLED_WIDTH - 2 * BODY_MARGIN);
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
+		snprintf(hostname, sizeof(hostname), "%s.local", net->ap_ssid);
+		string_utf8_safe_copy(line, hostname, sizeof(line));
+		string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+					   OLED_WIDTH - 2 * BODY_MARGIN);
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
+	} else if (net->ap_active) {
+		draw_safe_label("WiFi: ", net->ap_ssid, 4, BODY_LINE_2,
+				OLED_WIDTH - 2 * BODY_MARGIN);
 
-	snprintf(hostname, sizeof(hostname), "%s.local", net->ap_ssid);
-	string_utf8_safe_copy(line, hostname, sizeof(line));
-	string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
-				   OLED_WIDTH - 2 * BODY_MARGIN);
-	u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
+		snprintf(line, sizeof(line), "Pass: openair123");
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
+
+		draw_safe_label("IP: ", ap_ip, 4, BODY_LINE_4,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+
+		snprintf(hostname, sizeof(hostname), "%s.local", net->ap_ssid);
+		string_utf8_safe_copy(line, hostname, sizeof(line));
+		string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+					   OLED_WIDTH - 2 * BODY_MARGIN);
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
+	} else {
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, "Not connected");
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, "Power cycle");
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, "to enter setup mode");
+	}
 }
 
 static void render_data_link_page(void)
@@ -298,11 +321,18 @@ static void render_data_link_page(void)
 	snprintf(line, sizeof(line), "State: %s", state_str);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
 
-	if (state.last_success_ms > 0)
-		snprintf(line, sizeof(line), "Last: %lu s ago",
-			 (unsigned long)(elapsed_ms / 1000));
-	else
+	if (state.last_success_ms > 0) {
+		uint32_t elapsed_s = elapsed_ms / 1000;
+
+		if (elapsed_s > 999) {
+			snprintf(line, sizeof(line), "Last: 9-- s ago");
+		} else {
+			snprintf(line, sizeof(line), "Last: %lu s ago",
+				 (unsigned long)elapsed_s);
+		}
+	} else {
 		snprintf(line, sizeof(line), "Last: --");
+	}
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
 
 	snprintf(line, sizeof(line), "Interval: %lu s",
