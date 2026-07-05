@@ -61,9 +61,9 @@ static void json_escape(char *out, size_t out_len, const char *in)
 #define WIFI_PASS_MAX_LEN   (WIFI_PASS_LEN - 1)
 #define UPLINK_NAME_MAX_LEN (UPLINK_DEVICE_NAME_LEN - 1)
 #define HOST_MAX_LEN	    (HOST_LEN - 1)
-#define TOKEN_MAX_LEN	    (TOKEN_LEN - 1)
 #define TOPIC_MAX_LEN	    (TOPIC_LEN - 1)
 #define USER_MAX_LEN	    (USER_LEN - 1)
+#define URL_MAX_LEN	    (URL_LEN - 1)
 
 static bool parse_form_field(const char *body, const char *key, char *out,
 			     size_t out_len);
@@ -86,12 +86,11 @@ static bool validate_config_lengths(httpd_req_t *req, const char *body)
 	    {"wifi_ssid", WIFI_SSID_MAX_LEN},
 	    {"wifi_pass", WIFI_PASS_MAX_LEN},
 	    {"uplink_device_name", UPLINK_NAME_MAX_LEN},
-	    {"tb_host", HOST_MAX_LEN},
-	    {"tb_token", TOKEN_MAX_LEN},
 	    {"mqtt_host", HOST_MAX_LEN},
 	    {"mqtt_user", USER_MAX_LEN},
-	    {"mqtt_pass", TOKEN_MAX_LEN},
+	    {"mqtt_pass", WIFI_PASS_MAX_LEN},
 	    {"mqtt_topic", TOPIC_MAX_LEN},
+	    {"http_url", URL_MAX_LEN},
 	};
 
 	for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
@@ -200,12 +199,6 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 			cfg->uplink_interval_s = (uint16_t)val;
 	}
 
-	if (parse_form_field(body, "tb_host", tmp, sizeof(tmp)))
-		strlcpy(cfg->tb_host, tmp, sizeof(cfg->tb_host));
-
-	if (parse_form_field(body, "tb_token", tmp, sizeof(tmp)))
-		strlcpy(cfg->tb_token, tmp, sizeof(cfg->tb_token));
-
 	if (parse_form_field(body, "mqtt_host", tmp, sizeof(tmp)))
 		strlcpy(cfg->mqtt_host, tmp, sizeof(cfg->mqtt_host));
 
@@ -225,6 +218,15 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 
 	if (parse_form_field(body, "mqtt_topic", tmp, sizeof(tmp)))
 		strlcpy(cfg->mqtt_topic, tmp, sizeof(cfg->mqtt_topic));
+
+	if (parse_form_field(body, "http_url", tmp, sizeof(tmp)))
+		strlcpy(cfg->http_url, tmp, sizeof(cfg->http_url));
+
+	if (strstr(body, "http_insecure=") != NULL) {
+		cfg->http_insecure = true;
+	} else if (strstr(body, "http_insecure") != NULL) {
+		cfg->http_insecure = false;
+	}
 }
 
 static esp_err_t config_post_handler(httpd_req_t *req)
@@ -371,9 +373,8 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 	char esc_uplink_device_name[UPLINK_DEVICE_NAME_LEN * 2 + 1];
 	char esc_wifi_ssid[WIFI_SSID_LEN * 2 + 1];
 	char esc_uplink_mode[16 * 2 + 1];
-	char esc_tb_host[HOST_LEN * 2 + 1];
-	char esc_tb_token[TOKEN_LEN * 2 + 1];
 	char esc_mqtt_host[HOST_LEN * 2 + 1];
+	char esc_http_url[URL_LEN * 2 + 1];
 	char esc_mqtt_user[USER_LEN * 2 + 1];
 	char esc_mqtt_topic[TOPIC_LEN * 2 + 1];
 
@@ -384,21 +385,22 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 		    cfg.uplink_device_name);
 	json_escape(esc_wifi_ssid, sizeof(esc_wifi_ssid), cfg.wifi_ssid);
 	json_escape(esc_uplink_mode, sizeof(esc_uplink_mode), cfg.uplink_mode);
-	json_escape(esc_tb_host, sizeof(esc_tb_host), cfg.tb_host);
-	json_escape(esc_tb_token, sizeof(esc_tb_token), cfg.tb_token);
 	json_escape(esc_mqtt_host, sizeof(esc_mqtt_host), cfg.mqtt_host);
+	json_escape(esc_http_url, sizeof(esc_http_url), cfg.http_url);
 	json_escape(esc_mqtt_user, sizeof(esc_mqtt_user), cfg.mqtt_user);
 	json_escape(esc_mqtt_topic, sizeof(esc_mqtt_topic), cfg.mqtt_topic);
 
 	snprintf(json, sizeof(json),
 		 "{\"uplink_device_name\":\"%s\",\"wifi_ssid\":\"%s\",\"uplink_"
-		 "mode\":"
-		 "\"%s\",\"uplink_interval_s\":%u,\"tb_host\":\"%s\",\"tb_"
-		 "token\":\"%s\",\"mqtt_host\":\"%s\",\"mqtt_port\":%u,\"mqtt_"
-		 "user\":\"%s\",\"mqtt_topic\":\"%s\"}",
+		 "mode\":\"%s\",\"uplink_interval_s\":%u,\"mqtt_host\":\"%s\","
+		 "\"mqtt_"
+		 "port\":%u,\"mqtt_user\":\"%s\",\"mqtt_topic\":\"%s\",\"http_"
+		 "url\":\"%s\",\"http_"
+		 "insecure\":%s}",
 		 esc_uplink_device_name, esc_wifi_ssid, esc_uplink_mode,
-		 cfg.uplink_interval_s, esc_tb_host, esc_tb_token,
-		 esc_mqtt_host, cfg.mqtt_port, esc_mqtt_user, esc_mqtt_topic);
+		 cfg.uplink_interval_s, esc_mqtt_host, cfg.mqtt_port,
+		 esc_mqtt_user, esc_mqtt_topic, esc_http_url,
+		 cfg.http_insecure ? "true" : "false");
 
 	httpd_resp_set_type(req, "application/json");
 	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);

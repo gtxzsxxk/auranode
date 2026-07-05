@@ -114,13 +114,7 @@ static esp_err_t build_mqtt_config(esp_mqtt_client_config_t *mqtt_cfg)
 	if (s_config.uplink_device_name[0] != '\0')
 		mqtt_cfg->credentials.client_id = s_config.uplink_device_name;
 
-	if (strcmp(s_config.uplink_mode, "thingsboard") == 0) {
-		if (s_config.tb_host[0] == '\0')
-			return ESP_ERR_INVALID_STATE;
-		mqtt_cfg->broker.address.hostname = s_config.tb_host;
-		mqtt_cfg->broker.address.port = 1883;
-		mqtt_cfg->credentials.username = s_config.tb_token;
-	} else if (strcmp(s_config.uplink_mode, "mqtt") == 0) {
+	if (strcmp(s_config.uplink_mode, "mqtt") == 0) {
 		if (s_config.mqtt_host[0] == '\0')
 			return ESP_ERR_INVALID_STATE;
 		mqtt_cfg->broker.address.hostname = s_config.mqtt_host;
@@ -139,8 +133,6 @@ static esp_err_t build_mqtt_config(esp_mqtt_client_config_t *mqtt_cfg)
 
 static const char *publish_topic(void)
 {
-	if (strcmp(s_config.uplink_mode, "thingsboard") == 0)
-		return "v1/devices/me/telemetry";
 	return s_config.mqtt_topic;
 }
 

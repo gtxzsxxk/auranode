@@ -10,7 +10,7 @@ idf_component_register(SRCS "auranode_main.c" "scd41.c" "display.c"
                            "display_pages.c" "lifecycle.c" "wifi_manager.c"
                            "mdns_manager.c" "nvs_config.c" "system_commands.c"
                            "web_server.c" "uplink_task.c" "string_utils.c"
-                           "cert_manager.c"
+                           "cert_manager.c" "config_manager.c"
                        PRIV_REQUIRES spi_flash
                        REQUIRES esp_driver_i2c nixy4__u8g2 esp_timer
                                 esp_wifi esp_netif esp_event nvs_flash

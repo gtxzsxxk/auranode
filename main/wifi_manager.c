@@ -1,6 +1,7 @@
 #include "wifi_manager.h"
 
 #include "config/generated_config.h"
+#include "config_manager.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -156,13 +157,13 @@ esp_err_t wifi_manager_init(void)
 	strlcpy((char *)ap_config.ap.ssid, g_network_state.ap_ssid,
 		sizeof(ap_config.ap.ssid));
 
-	const char *password = AP_DEFAULT_PASSWORD;
-	if (password[0] != '\0') {
-		strlcpy((char *)ap_config.ap.password, password,
-			sizeof(ap_config.ap.password));
-	} else {
-		ap_config.ap.authmode = WIFI_AUTH_OPEN;
+	const char *password = config_manager_get_ap_password();
+	if (password[0] == '\0') {
+		ESP_LOGE(TAG, "AP password not set, refusing to start AP");
+		return ESP_FAIL;
 	}
+	strlcpy((char *)ap_config.ap.password, password,
+		sizeof(ap_config.ap.password));
 
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
 

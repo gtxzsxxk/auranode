@@ -1,3 +1,5 @@
+#include "cert_manager.h"
+#include "config_manager.h"
 #include "display.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
@@ -124,6 +126,16 @@ void app_main(void)
 
 	ESP_ERROR_CHECK(nvs_config_init());
 	system_commands_init();
+
+	{
+		esp_err_t ap_err = config_manager_load_ap_password();
+		if (ap_err == ESP_OK && !config_manager_is_ap_password_set()) {
+			ESP_ERROR_CHECK(config_manager_generate_ap_password());
+		} else if (ap_err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to load AP password: %s",
+				 esp_err_to_name(ap_err));
+		}
+	}
 
 	i2c_master_bus_config_t i2c_mst_config = {
 	    .i2c_port = I2C_NUM_0,

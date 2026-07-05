@@ -153,16 +153,6 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 	if (err != ESP_OK)
 		goto out;
 
-	err = load_str(handle, "tb_host", cfg->tb_host, sizeof(cfg->tb_host),
-		       cfg->tb_host);
-	if (err != ESP_OK)
-		goto out;
-
-	err = load_str(handle, "tb_token", cfg->tb_token, sizeof(cfg->tb_token),
-		       cfg->tb_token);
-	if (err != ESP_OK)
-		goto out;
-
 	err = load_str(handle, "mqtt_host", cfg->mqtt_host,
 		       sizeof(cfg->mqtt_host), cfg->mqtt_host);
 	if (err != ESP_OK)
@@ -184,6 +174,22 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 
 	err = load_str(handle, "mqtt_topic", cfg->mqtt_topic,
 		       sizeof(cfg->mqtt_topic), cfg->mqtt_topic);
+	if (err != ESP_OK)
+		goto out;
+
+	err = load_str(handle, "http_url", cfg->http_url, sizeof(cfg->http_url),
+		       cfg->http_url);
+	if (err != ESP_OK)
+		goto out;
+
+	uint8_t http_insec = cfg->http_insecure ? 1 : 0;
+	err = nvs_get_u8(handle, "http_insec", &http_insec);
+	if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND)
+		goto out;
+	cfg->http_insecure = http_insec != 0;
+
+	err = load_str(handle, "ap_password", cfg->ap_password,
+		       sizeof(cfg->ap_password), cfg->ap_password);
 
 out:
 	nvs_close(handle);
@@ -217,12 +223,6 @@ esp_err_t nvs_config_save(const auranode_config_t *cfg)
 	err = nvs_set_u16(handle, "uplink_intval_s", cfg->uplink_interval_s);
 	if (err != ESP_OK)
 		goto out;
-	err = nvs_set_str(handle, "tb_host", cfg->tb_host);
-	if (err != ESP_OK)
-		goto out;
-	err = nvs_set_str(handle, "tb_token", cfg->tb_token);
-	if (err != ESP_OK)
-		goto out;
 	err = nvs_set_str(handle, "mqtt_host", cfg->mqtt_host);
 	if (err != ESP_OK)
 		goto out;
@@ -236,6 +236,15 @@ esp_err_t nvs_config_save(const auranode_config_t *cfg)
 	if (err != ESP_OK)
 		goto out;
 	err = nvs_set_str(handle, "mqtt_topic", cfg->mqtt_topic);
+	if (err != ESP_OK)
+		goto out;
+	err = nvs_set_str(handle, "http_url", cfg->http_url);
+	if (err != ESP_OK)
+		goto out;
+	err = nvs_set_u8(handle, "http_insec", cfg->http_insecure ? 1 : 0);
+	if (err != ESP_OK)
+		goto out;
+	err = nvs_set_str(handle, "ap_password", cfg->ap_password);
 	if (err != ESP_OK)
 		goto out;
 
