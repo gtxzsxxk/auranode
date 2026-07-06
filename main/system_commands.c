@@ -5,8 +5,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "nvs.h"
-#include "nvs_config.h"
 #include "nvs_flash.h"
 
 #define TAG		"system_commands"
@@ -28,19 +26,11 @@ static QueueHandle_t s_cmd_queue;
 
 static void factory_reset(void)
 {
-	nvs_handle_t handle;
-	esp_err_t err;
-
-	err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
-	if (err == ESP_OK) {
-		err = nvs_erase_all(handle);
-		if (err == ESP_OK)
-			err = nvs_commit(handle);
-		nvs_close(handle);
+	esp_err_t err = nvs_flash_erase_partition("nvs");
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to erase NVS partition: %s",
+			 esp_err_to_name(err));
 	}
-
-	if (err != ESP_OK)
-		ESP_LOGE(TAG, "Factory reset failed: %s", esp_err_to_name(err));
 
 	esp_restart();
 }

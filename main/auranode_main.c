@@ -1,9 +1,12 @@
+#include "cert_manager.h"
+#include "config_manager.h"
 #include "display.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lifecycle.h"
+#include "nvs.h"
 #include "nvs_config.h"
 #include "scd41.h"
 #include "sdkconfig.h"
@@ -125,6 +128,21 @@ void app_main(void)
 	ESP_ERROR_CHECK(nvs_config_init());
 	system_commands_init();
 
+	{
+		esp_err_t ap_err = config_manager_load_ap_password();
+		if (ap_err == ESP_OK && !config_manager_is_ap_password_set()) {
+			ESP_ERROR_CHECK(config_manager_generate_ap_password());
+		} else if (ap_err == ESP_ERR_NVS_NOT_FOUND) {
+			ESP_LOGI(
+			    TAG,
+			    "AP password not found, generating new password");
+			ESP_ERROR_CHECK(config_manager_generate_ap_password());
+		} else if (ap_err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to load AP password: %s",
+				 esp_err_to_name(ap_err));
+		}
+	}
+
 	i2c_master_bus_config_t i2c_mst_config = {
 	    .i2c_port = I2C_NUM_0,
 	    .sda_io_num = SCD41_SDA_GPIO,
@@ -159,6 +177,14 @@ void app_main(void)
 	err = display_init(bus_handle);
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init display: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
+	err = cert_manager_init();
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to init cert manager: %s",
 			 esp_err_to_name(err));
 		i2c_del_master_bus(bus_handle);
 		return;

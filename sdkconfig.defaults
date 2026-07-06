@@ -13,3 +13,20 @@ CONFIG_OPTIMIZATION_ASSERTIONS_DISABLED=y
 # CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE is not set
 # CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT is not set
 CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE=y
+
+# NVS encryption: enabled for development with no key protection.
+# Release builds override this via sdkconfig.defaults.release.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_NONE=y
+
+# Reduce log level to WARN to shrink firmware image and runtime log noise.
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+CONFIG_LOG_DEFAULT_LEVEL=2
+CONFIG_LOG_MAXIMUM_LEVEL_WARN=y
+CONFIG_LOG_MAXIMUM_LEVEL=2
+
+# Disable IPv6: AuraNode only uses IPv4.
+CONFIG_LWIP_IPV6=n
+
+# Use newlib nano printf/scanf to reduce libc footprint.
+CONFIG_LIBC_NEWLIB_NANO_FORMAT=y

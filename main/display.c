@@ -186,7 +186,7 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	i2c_device_config_t dev_cfg = {
 	    .dev_addr_length = I2C_ADDR_BIT_LEN_7,
 	    .device_address = selected_addr,
-	    .scl_speed_hz = 100000,
+	    .scl_speed_hz = 1000000,
 	    .scl_wait_us = 0,
 	};
 

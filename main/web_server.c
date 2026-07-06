@@ -1,10 +1,16 @@
 #include "web_server.h"
 
+#include "cert_manager.h"
+#include "config_manager.h"
 #include "ctype.h"
 #include "display.h"
 #include "esp_http_server.h"
+#include "esp_https_server.h"
 #include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
+#include "lwip/sockets.h"
 #include "nvs_config.h"
 #include "stdlib.h"
 #include "string.h"
@@ -13,6 +19,156 @@
 
 #define TAG	      "web_server"
 #define POST_BUF_SIZE 2048
+#define MAX_SESSIONS  4
+#define SESSION_LEN   32
+
+typedef struct {
+	char sid[SESSION_LEN + 1];
+	uint32_t created_ms;
+	bool active;
+} session_t;
+
+static session_t s_sessions[MAX_SESSIONS];
+
+static void generate_session_id(char *out, size_t len)
+{
+	static const char hex[] = "0123456789abcdef";
+
+	for (size_t i = 0; i < len; i++) {
+		uint8_t r = esp_random() & 0xff;
+		out[i] = hex[r % 16];
+	}
+	out[len] = '\0';
+}
+
+static const char *create_session(void)
+{
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		if (!s_sessions[i].active) {
+			s_sessions[i].active = true;
+			generate_session_id(s_sessions[i].sid, SESSION_LEN);
+			s_sessions[i].created_ms =
+			    (uint32_t)(esp_timer_get_time() / 1000ULL);
+			return s_sessions[i].sid;
+		}
+	}
+	return NULL;
+}
+
+static bool validate_session(const char *sid)
+{
+	if (sid == NULL || sid[0] == '\0')
+		return false;
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		if (s_sessions[i].active && strcmp(s_sessions[i].sid, sid) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool is_authenticated(httpd_req_t *req)
+{
+	char cookie[256];
+	if (httpd_req_get_hdr_value_str(req, "Cookie", cookie,
+					sizeof(cookie)) != ESP_OK)
+		return false;
+
+	const char *sid_start = strstr(cookie, "sid=");
+	if (sid_start == NULL)
+		return false;
+
+	sid_start += 4;
+	char sid[SESSION_LEN + 1];
+	strncpy(sid, sid_start, SESSION_LEN);
+	sid[SESSION_LEN] = '\0';
+
+	char *end = strchr(sid, ';');
+	if (end != NULL)
+		*end = '\0';
+
+	return validate_session(sid);
+}
+
+static esp_err_t require_auth(httpd_req_t *req)
+{
+	if (!is_authenticated(req))
+		return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED,
+					   "Unauthorized");
+	return ESP_OK;
+}
+
+static void set_session_cookie(httpd_req_t *req, const char *sid)
+{
+	char cookie[128];
+
+	snprintf(cookie, sizeof(cookie),
+		 "sid=%s; Secure; HttpOnly; SameSite=Strict", sid);
+	httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+}
+
+#define RATE_LIMIT_MAX_CLIENTS	8
+#define RATE_LIMIT_WINDOW_MS	10000
+#define RATE_LIMIT_MAX_REQUESTS 20
+
+typedef struct {
+	uint32_t ip_addr;
+	uint32_t window_start_ms;
+	uint8_t count;
+	bool used;
+} rate_limit_entry_t;
+
+static rate_limit_entry_t s_rate_table[RATE_LIMIT_MAX_CLIENTS];
+
+static bool rate_limit_check(httpd_req_t *req)
+{
+	struct sockaddr_in addr;
+	socklen_t len = sizeof(addr);
+	int sockfd = httpd_req_to_sockfd(req);
+
+	if (getpeername(sockfd, (struct sockaddr *)&addr, &len) != 0)
+		return true;
+
+	uint32_t ip = addr.sin_addr.s_addr;
+	uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+	int oldest_idx = 0;
+	uint32_t oldest_time = UINT32_MAX;
+
+	for (int i = 0; i < RATE_LIMIT_MAX_CLIENTS; i++) {
+		if (!s_rate_table[i].used) {
+			s_rate_table[i].used = true;
+			s_rate_table[i].ip_addr = ip;
+			s_rate_table[i].window_start_ms = now;
+			s_rate_table[i].count = 1;
+			return true;
+		}
+		if (s_rate_table[i].ip_addr == ip) {
+			if (now - s_rate_table[i].window_start_ms >
+			    RATE_LIMIT_WINDOW_MS) {
+				s_rate_table[i].window_start_ms = now;
+				s_rate_table[i].count = 1;
+			} else {
+				s_rate_table[i].count++;
+			}
+			return s_rate_table[i].count <= RATE_LIMIT_MAX_REQUESTS;
+		}
+		if (s_rate_table[i].window_start_ms < oldest_time) {
+			oldest_time = s_rate_table[i].window_start_ms;
+			oldest_idx = i;
+		}
+	}
+
+	/* Table full: evict oldest. */
+	s_rate_table[oldest_idx].ip_addr = ip;
+	s_rate_table[oldest_idx].window_start_ms = now;
+	s_rate_table[oldest_idx].count = 1;
+	return true;
+}
+
+static esp_err_t rate_limit_response(httpd_req_t *req)
+{
+	httpd_resp_set_status(req, "429 Too Many Requests");
+	return httpd_resp_sendstr(req, "Rate limited");
+}
 
 extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
 extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
@@ -46,13 +202,47 @@ static void json_escape(char *out, size_t out_len, const char *in)
 
 	while (in[j] != '\0' && i + 1 < out_len) {
 		char c = in[j++];
+		const char *esc = NULL;
 
-		if (c == '"' || c == '\\') {
+		switch (c) {
+		case '"':
+			esc = "\\\"";
+			break;
+		case '\\':
+			esc = "\\\\";
+			break;
+		case '\b':
+			esc = "\\b";
+			break;
+		case '\f':
+			esc = "\\f";
+			break;
+		case '\n':
+			esc = "\\n";
+			break;
+		case '\r':
+			esc = "\\r";
+			break;
+		case '\t':
+			esc = "\\t";
+			break;
+		default:
+			break;
+		}
+
+		if (esc != NULL) {
 			if (i + 2 >= out_len)
 				break;
-			out[i++] = '\\';
+			out[i++] = esc[0];
+			out[i++] = esc[1];
+		} else if ((unsigned char)c < 0x20) {
+			if (i + 6 >= out_len)
+				break;
+			snprintf(&out[i], 7, "\\u%04x", (unsigned char)c);
+			i += 6;
+		} else {
+			out[i++] = c;
 		}
-		out[i++] = c;
 	}
 	out[i] = '\0';
 }
@@ -61,9 +251,9 @@ static void json_escape(char *out, size_t out_len, const char *in)
 #define WIFI_PASS_MAX_LEN   (WIFI_PASS_LEN - 1)
 #define UPLINK_NAME_MAX_LEN (UPLINK_DEVICE_NAME_LEN - 1)
 #define HOST_MAX_LEN	    (HOST_LEN - 1)
-#define TOKEN_MAX_LEN	    (TOKEN_LEN - 1)
 #define TOPIC_MAX_LEN	    (TOPIC_LEN - 1)
 #define USER_MAX_LEN	    (USER_LEN - 1)
+#define URL_MAX_LEN	    (URL_LEN - 1)
 
 static bool parse_form_field(const char *body, const char *key, char *out,
 			     size_t out_len);
@@ -86,12 +276,11 @@ static bool validate_config_lengths(httpd_req_t *req, const char *body)
 	    {"wifi_ssid", WIFI_SSID_MAX_LEN},
 	    {"wifi_pass", WIFI_PASS_MAX_LEN},
 	    {"uplink_device_name", UPLINK_NAME_MAX_LEN},
-	    {"tb_host", HOST_MAX_LEN},
-	    {"tb_token", TOKEN_MAX_LEN},
 	    {"mqtt_host", HOST_MAX_LEN},
 	    {"mqtt_user", USER_MAX_LEN},
-	    {"mqtt_pass", TOKEN_MAX_LEN},
+	    {"mqtt_pass", WIFI_PASS_MAX_LEN},
 	    {"mqtt_topic", TOPIC_MAX_LEN},
+	    {"http_url", URL_MAX_LEN},
 	};
 
 	for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
@@ -111,6 +300,9 @@ static bool parse_form_field(const char *body, const char *key, char *out,
 	size_t key_len = strlen(key);
 	const char *end;
 	size_t i = 0;
+
+	if (out_len == 0)
+		return false;
 
 	while (p != NULL) {
 		p = strstr(p, key);
@@ -147,6 +339,14 @@ static bool parse_form_field(const char *body, const char *key, char *out,
 
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
+	/*
+	 * The root endpoint serves the single-page setup dashboard. It must be
+	 * publicly accessible so the user can load the login UI on the first
+	 * visit; only the REST API endpoints require session authentication.
+	 */
 	httpd_resp_set_type(req, "text/html");
 	httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
 	return httpd_resp_send(req, (const char *)index_html_gz_start,
@@ -200,12 +400,6 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 			cfg->uplink_interval_s = (uint16_t)val;
 	}
 
-	if (parse_form_field(body, "tb_host", tmp, sizeof(tmp)))
-		strlcpy(cfg->tb_host, tmp, sizeof(cfg->tb_host));
-
-	if (parse_form_field(body, "tb_token", tmp, sizeof(tmp)))
-		strlcpy(cfg->tb_token, tmp, sizeof(cfg->tb_token));
-
 	if (parse_form_field(body, "mqtt_host", tmp, sizeof(tmp)))
 		strlcpy(cfg->mqtt_host, tmp, sizeof(cfg->mqtt_host));
 
@@ -225,18 +419,32 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 
 	if (parse_form_field(body, "mqtt_topic", tmp, sizeof(tmp)))
 		strlcpy(cfg->mqtt_topic, tmp, sizeof(cfg->mqtt_topic));
+
+	if (parse_form_field(body, "http_url", tmp, sizeof(tmp)))
+		strlcpy(cfg->http_url, tmp, sizeof(cfg->http_url));
+
+	if (strstr(body, "http_insecure=") != NULL) {
+		cfg->http_insecure = true;
+	} else if (strstr(body, "http_insecure") != NULL) {
+		cfg->http_insecure = false;
+	}
 }
 
 static esp_err_t config_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	char buf[POST_BUF_SIZE + 1];
 	auranode_config_t cfg;
 	char ssid[WIFI_SSID_LEN];
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
 
 	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
 		return ESP_FAIL;
-
-	ESP_LOGI(TAG, "Config POST body: %s", buf);
 
 	if (!validate_config_lengths(req, buf))
 		return ESP_FAIL;
@@ -270,13 +478,18 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 
 static esp_err_t api_config_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	char buf[POST_BUF_SIZE + 1];
 	auranode_config_t cfg;
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
 
 	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
 		return ESP_FAIL;
-
-	ESP_LOGI(TAG, "API config POST body: %s", buf);
 
 	if (nvs_config_load(&cfg) != ESP_OK)
 		nvs_config_load_default(&cfg);
@@ -306,8 +519,15 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
 
 static esp_err_t data_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	sensor_data_t data;
 	char json[128];
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
 
 	xSemaphoreTake(g_sensor_data_mutex, portMAX_DELAY);
 	data = g_sensor_data;
@@ -325,9 +545,17 @@ static esp_err_t data_get_handler(httpd_req_t *req)
 
 static esp_err_t network_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	network_state_t net;
 	const char *mode;
 	char json[512];
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
+
 	char esc_ap_ssid[WIFI_SSID_LEN * 2 + 1];
 	char esc_sta_ssid[WIFI_SSID_LEN * 2 + 1];
 	char esc_sta_ip[16 * 2 + 1];
@@ -366,14 +594,21 @@ static esp_err_t network_get_handler(httpd_req_t *req)
 
 static esp_err_t config_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	auranode_config_t cfg;
 	char json[1024];
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
+
 	char esc_uplink_device_name[UPLINK_DEVICE_NAME_LEN * 2 + 1];
 	char esc_wifi_ssid[WIFI_SSID_LEN * 2 + 1];
 	char esc_uplink_mode[16 * 2 + 1];
-	char esc_tb_host[HOST_LEN * 2 + 1];
-	char esc_tb_token[TOKEN_LEN * 2 + 1];
 	char esc_mqtt_host[HOST_LEN * 2 + 1];
+	char esc_http_url[URL_LEN * 2 + 1];
 	char esc_mqtt_user[USER_LEN * 2 + 1];
 	char esc_mqtt_topic[TOPIC_LEN * 2 + 1];
 
@@ -384,21 +619,22 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 		    cfg.uplink_device_name);
 	json_escape(esc_wifi_ssid, sizeof(esc_wifi_ssid), cfg.wifi_ssid);
 	json_escape(esc_uplink_mode, sizeof(esc_uplink_mode), cfg.uplink_mode);
-	json_escape(esc_tb_host, sizeof(esc_tb_host), cfg.tb_host);
-	json_escape(esc_tb_token, sizeof(esc_tb_token), cfg.tb_token);
 	json_escape(esc_mqtt_host, sizeof(esc_mqtt_host), cfg.mqtt_host);
+	json_escape(esc_http_url, sizeof(esc_http_url), cfg.http_url);
 	json_escape(esc_mqtt_user, sizeof(esc_mqtt_user), cfg.mqtt_user);
 	json_escape(esc_mqtt_topic, sizeof(esc_mqtt_topic), cfg.mqtt_topic);
 
 	snprintf(json, sizeof(json),
 		 "{\"uplink_device_name\":\"%s\",\"wifi_ssid\":\"%s\",\"uplink_"
-		 "mode\":"
-		 "\"%s\",\"uplink_interval_s\":%u,\"tb_host\":\"%s\",\"tb_"
-		 "token\":\"%s\",\"mqtt_host\":\"%s\",\"mqtt_port\":%u,\"mqtt_"
-		 "user\":\"%s\",\"mqtt_topic\":\"%s\"}",
+		 "mode\":\"%s\",\"uplink_interval_s\":%u,\"mqtt_host\":\"%s\","
+		 "\"mqtt_"
+		 "port\":%u,\"mqtt_user\":\"%s\",\"mqtt_topic\":\"%s\",\"http_"
+		 "url\":\"%s\",\"http_"
+		 "insecure\":%s}",
 		 esc_uplink_device_name, esc_wifi_ssid, esc_uplink_mode,
-		 cfg.uplink_interval_s, esc_tb_host, esc_tb_token,
-		 esc_mqtt_host, cfg.mqtt_port, esc_mqtt_user, esc_mqtt_topic);
+		 cfg.uplink_interval_s, esc_mqtt_host, cfg.mqtt_port,
+		 esc_mqtt_user, esc_mqtt_topic, esc_http_url,
+		 cfg.http_insecure ? "true" : "false");
 
 	httpd_resp_set_type(req, "application/json");
 	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
@@ -406,12 +642,18 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	wifi_scan_config_t scan_config = {0};
 	char chunk[160];
 	char esc_ssid[WIFI_SSID_LEN * 2 + 1];
 	uint16_t ap_count = 0;
 	wifi_ap_record_t *ap_list = NULL;
-	esp_err_t err;
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
 
 	scan_config.show_hidden = true;
 	scan_config.scan_type = WIFI_SCAN_TYPE_ACTIVE;
@@ -465,30 +707,112 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 
 static esp_err_t reset_post_handler(httpd_req_t *req)
 {
-	(void)req;
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
+
 	system_commands_factory_reset();
 	return httpd_resp_sendstr(req, "Resetting");
 }
 
 static esp_err_t reboot_post_handler(httpd_req_t *req)
 {
-	(void)req;
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
+	esp_err_t err = require_auth(req);
+
+	if (err != ESP_OK)
+		return err;
+
 	system_commands_reboot_delay_ms(1000);
 	return httpd_resp_sendstr(req, "Rebooting");
 }
 
+static esp_err_t api_login_post_handler(httpd_req_t *req)
+{
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
+	char buf[POST_BUF_SIZE + 1];
+	char password[AP_PASSWORD_LEN];
+
+	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
+		return ESP_FAIL;
+
+	if (!parse_form_field(buf, "password", password, sizeof(password)))
+		return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+					   "Missing password");
+
+	if (strcmp(password, config_manager_get_ap_password()) != 0)
+		return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED,
+					   "Invalid password");
+
+	const char *sid = create_session();
+	if (sid == NULL)
+		return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+					   "Session full");
+
+	set_session_cookie(req, sid);
+	return httpd_resp_sendstr(req, "OK");
+}
+
+static esp_err_t api_logout_post_handler(httpd_req_t *req)
+{
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
+	char cookie[256];
+
+	if (httpd_req_get_hdr_value_str(req, "Cookie", cookie,
+					sizeof(cookie)) == ESP_OK) {
+		const char *sid_start = strstr(cookie, "sid=");
+		if (sid_start != NULL) {
+			char sid[SESSION_LEN + 1];
+
+			sid_start += 4;
+			strncpy(sid, sid_start, SESSION_LEN);
+			sid[SESSION_LEN] = '\0';
+			char *end = strchr(sid, ';');
+			if (end != NULL)
+				*end = '\0';
+			for (int i = 0; i < MAX_SESSIONS; i++) {
+				if (s_sessions[i].active &&
+				    strcmp(s_sessions[i].sid, sid) == 0) {
+					s_sessions[i].active = false;
+					break;
+				}
+			}
+		}
+	}
+
+	httpd_resp_set_hdr(
+	    req, "Set-Cookie",
+	    "sid=; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
+	return httpd_resp_sendstr(req, "OK");
+}
+
 esp_err_t web_server_start(void)
 {
-	httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+	httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
 	httpd_handle_t server = NULL;
 
-	config.server_port = 80;
-	config.task_priority = 4;
-	config.stack_size = 8192;
-	config.lru_purge_enable = true;
+	config.servercert = (const uint8_t *)cert_manager_get_cert_pem();
+	config.servercert_len = strlen(cert_manager_get_cert_pem()) + 1;
+	config.prvtkey_pem = (const uint8_t *)cert_manager_get_key_pem();
+	config.prvtkey_len = strlen(cert_manager_get_key_pem()) + 1;
+	config.port_secure = 443;
+	config.httpd.task_priority = 4;
+	config.httpd.stack_size = 8192;
+	config.httpd.lru_purge_enable = true;
+	config.httpd.max_uri_handlers = 12;
 
-	if (httpd_start(&server, &config) != ESP_OK) {
-		ESP_LOGE(TAG, "Failed to start HTTP server");
+	if (httpd_ssl_start(&server, &config) != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to start HTTPS server");
 		return ESP_FAIL;
 	}
 
@@ -564,6 +888,22 @@ esp_err_t web_server_start(void)
 	};
 	httpd_register_uri_handler(server, &reboot_uri);
 
-	ESP_LOGI(TAG, "HTTP server started on port %d", config.server_port);
+	httpd_uri_t login_uri = {
+	    .uri = "/api/login",
+	    .method = HTTP_POST,
+	    .handler = api_login_post_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &login_uri);
+
+	httpd_uri_t logout_uri = {
+	    .uri = "/api/logout",
+	    .method = HTTP_POST,
+	    .handler = api_logout_post_handler,
+	    .user_ctx = NULL,
+	};
+	httpd_register_uri_handler(server, &logout_uri);
+
+	ESP_LOGI(TAG, "HTTPS server started on port %d", config.port_secure);
 	return ESP_OK;
 }

@@ -1,6 +1,7 @@
 #include "wifi_manager.h"
 
 #include "config/generated_config.h"
+#include "config_manager.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -17,6 +18,7 @@
 static esp_netif_t *s_ap_netif;
 static esp_netif_t *s_sta_netif;
 static esp_timer_handle_t s_ap_stop_timer;
+static bool s_sta_configured;
 
 static void ap_stop_timer_callback(void *arg);
 
@@ -50,7 +52,7 @@ static void update_ap_client_count(int delta)
 	xSemaphoreGive(g_network_state_mutex);
 
 	lifecycle_set_ap_client_count(count);
-	ESP_LOGI(TAG, "AP clients %u -> %u", old, count);
+	ESP_LOGW(TAG, "AP clients %u -> %u", old, count);
 }
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
@@ -67,13 +69,33 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 		case WIFI_EVENT_AP_STADISCONNECTED:
 			update_ap_client_count(-1);
 			break;
-		case WIFI_EVENT_STA_DISCONNECTED:
+		case WIFI_EVENT_STA_DISCONNECTED: {
+			wifi_event_sta_disconnected_t *event =
+			    (wifi_event_sta_disconnected_t *)event_data;
+			wifi_mode_t mode;
+			esp_err_t mode_err = esp_wifi_get_mode(&mode);
+
 			xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 			g_network_state.sta_connected = false;
 			g_network_state.sta_ip[0] = '\0';
 			g_network_state.rssi = 0;
 			xSemaphoreGive(g_network_state_mutex);
+
+			ESP_LOGW(TAG, "STA disconnected, reason=%u ssid=%.*s",
+				 event->reason, event->ssid_len, event->ssid);
+
+			/* Reconnect unless we intentionally switched to AP-only
+			 * mode.
+			 */
+			if (mode_err == ESP_OK &&
+			    (mode == WIFI_MODE_STA ||
+			     mode == WIFI_MODE_APSTA) &&
+			    s_sta_configured) {
+				ESP_LOGW(TAG, "Reconnecting to STA");
+				esp_wifi_connect();
+			}
 			break;
+		}
 		default:
 			break;
 		}
@@ -101,7 +123,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 			g_network_state.sta_connected = true;
 			(void)mdns_manager_start(g_network_state.ap_ssid);
 			xSemaphoreGive(g_network_state_mutex);
-			ESP_LOGI(TAG, "STA got IP: %s", g_network_state.sta_ip);
+			ESP_LOGW(TAG, "STA got IP: %s", g_network_state.sta_ip);
 
 			/* Successful STA connection: close provisioning AP
 			 * after leaving the Wi-Fi event context.
@@ -116,6 +138,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 			g_network_state.sta_ip[0] = '\0';
 			g_network_state.rssi = 0;
 			xSemaphoreGive(g_network_state_mutex);
+			ESP_LOGW(TAG, "STA lost IP");
 			break;
 		default:
 			break;
@@ -156,13 +179,13 @@ esp_err_t wifi_manager_init(void)
 	strlcpy((char *)ap_config.ap.ssid, g_network_state.ap_ssid,
 		sizeof(ap_config.ap.ssid));
 
-	const char *password = AP_DEFAULT_PASSWORD;
-	if (password[0] != '\0') {
-		strlcpy((char *)ap_config.ap.password, password,
-			sizeof(ap_config.ap.password));
-	} else {
-		ap_config.ap.authmode = WIFI_AUTH_OPEN;
+	const char *password = config_manager_get_ap_password();
+	if (password[0] == '\0') {
+		ESP_LOGE(TAG, "AP password not set, refusing to start AP");
+		return ESP_FAIL;
 	}
+	strlcpy((char *)ap_config.ap.password, password,
+		sizeof(ap_config.ap.password));
 
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
 
@@ -200,6 +223,8 @@ esp_err_t wifi_manager_init(void)
 		    cfg.wifi_ssid[0] != '\0') {
 			wifi_config_t sta_config = {0};
 
+			s_sta_configured = true;
+
 			strlcpy((char *)sta_config.sta.ssid, cfg.wifi_ssid,
 				sizeof(sta_config.sta.ssid));
 			strlcpy((char *)sta_config.sta.password, cfg.wifi_pass,
@@ -212,7 +237,7 @@ esp_err_t wifi_manager_init(void)
 				sizeof(g_network_state.sta_ssid));
 			xSemaphoreGive(g_network_state_mutex);
 
-			ESP_LOGI(TAG, "Connecting to saved STA SSID: %s",
+			ESP_LOGW(TAG, "Connecting to saved STA SSID: %s",
 				 cfg.wifi_ssid);
 			esp_err_t conn_err = esp_wifi_connect();
 			if (conn_err != ESP_OK) {
@@ -226,7 +251,7 @@ esp_err_t wifi_manager_init(void)
 	g_network_state.ap_active = true;
 	xSemaphoreGive(g_network_state_mutex);
 
-	ESP_LOGI(TAG, "WiFi APSTA started, SSID=%s", g_network_state.ap_ssid);
+	ESP_LOGW(TAG, "WiFi APSTA started, SSID=%s", g_network_state.ap_ssid);
 	return ESP_OK;
 }
 
@@ -268,7 +293,7 @@ void wifi_manager_stop_ap(void)
 	if (!had_ap)
 		return;
 
-	ESP_LOGI(TAG, "Stopping AP");
+	ESP_LOGW(TAG, "Stopping AP and switching to STA mode");
 
 	wifi_mode_t mode;
 	if (esp_wifi_get_mode(&mode) != ESP_OK)
@@ -280,7 +305,16 @@ void wifi_manager_stop_ap(void)
 		ESP_ERROR_CHECK(esp_wifi_stop());
 		ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 		ESP_ERROR_CHECK(esp_wifi_start());
-		ESP_ERROR_CHECK(esp_wifi_connect());
+
+		if (s_sta_configured) {
+			esp_err_t err = esp_wifi_connect();
+			if (err != ESP_OK) {
+				ESP_LOGW(TAG, "STA connect failed: %s",
+					 esp_err_to_name(err));
+			} else {
+				ESP_LOGI(TAG, "STA reconnect started");
+			}
+		}
 	}
 }
 
@@ -299,7 +333,7 @@ void wifi_manager_stop_sta(void)
 	if (!had_sta)
 		return;
 
-	ESP_LOGI(TAG, "Stopping STA");
+	ESP_LOGW(TAG, "Stopping STA and switching to AP mode");
 
 	wifi_mode_t mode;
 	if (esp_wifi_get_mode(&mode) != ESP_OK)
