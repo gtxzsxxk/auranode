@@ -18,6 +18,7 @@
 static esp_netif_t *s_ap_netif;
 static esp_netif_t *s_sta_netif;
 static esp_timer_handle_t s_ap_stop_timer;
+static bool s_sta_configured;
 
 static void ap_stop_timer_callback(void *arg);
 
@@ -201,6 +202,8 @@ esp_err_t wifi_manager_init(void)
 		    cfg.wifi_ssid[0] != '\0') {
 			wifi_config_t sta_config = {0};
 
+			s_sta_configured = true;
+
 			strlcpy((char *)sta_config.sta.ssid, cfg.wifi_ssid,
 				sizeof(sta_config.sta.ssid));
 			strlcpy((char *)sta_config.sta.password, cfg.wifi_pass,
@@ -281,7 +284,14 @@ void wifi_manager_stop_ap(void)
 		ESP_ERROR_CHECK(esp_wifi_stop());
 		ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 		ESP_ERROR_CHECK(esp_wifi_start());
-		ESP_ERROR_CHECK(esp_wifi_connect());
+
+		if (s_sta_configured) {
+			esp_err_t err = esp_wifi_connect();
+			if (err != ESP_OK) {
+				ESP_LOGW(TAG, "STA connect failed: %s",
+					 esp_err_to_name(err));
+			}
+		}
 	}
 }
 

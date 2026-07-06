@@ -33,19 +33,22 @@ static void phase_timer_callback(void *arg)
 	s_phase_timer_expired = true;
 
 	bool sta_connected = wifi_manager_is_sta_connected();
+	lifecycle_phase_t phase = g_phase;
+	xSemaphoreGive(g_phase_mutex);
 
-	if (g_phase == PHASE_BOOT_CONFIG) {
-		if (s_ap_client_count == 0 && !sta_connected) {
+	if (phase == PHASE_BOOT_CONFIG) {
+		if (!sta_connected) {
 			ESP_LOGI(TAG, "3-minute timeout, no clients and no "
 				      "STA; stopping AP+STA");
 			wifi_manager_stop_ap();
 			wifi_manager_stop_sta();
 		}
+
+		xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
 		g_phase = PHASE_NORMAL_RUN;
+		xSemaphoreGive(g_phase_mutex);
 		notify_display();
 	}
-
-	xSemaphoreGive(g_phase_mutex);
 }
 
 void lifecycle_init(void)

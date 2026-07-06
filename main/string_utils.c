@@ -20,7 +20,7 @@ void string_utf8_truncate_bytes(char *out, const char *in, size_t max_bytes)
 	while (len > 0 && (in[len] & 0xC0) == 0x80)
 		len--;
 
-	memcpy(out, in, len);
+	memmove(out, in, len);
 	out[len] = '\0';
 }
 

@@ -202,13 +202,47 @@ static void json_escape(char *out, size_t out_len, const char *in)
 
 	while (in[j] != '\0' && i + 1 < out_len) {
 		char c = in[j++];
+		const char *esc = NULL;
 
-		if (c == '"' || c == '\\') {
+		switch (c) {
+		case '"':
+			esc = "\\\"";
+			break;
+		case '\\':
+			esc = "\\\\";
+			break;
+		case '\b':
+			esc = "\\b";
+			break;
+		case '\f':
+			esc = "\\f";
+			break;
+		case '\n':
+			esc = "\\n";
+			break;
+		case '\r':
+			esc = "\\r";
+			break;
+		case '\t':
+			esc = "\\t";
+			break;
+		default:
+			break;
+		}
+
+		if (esc != NULL) {
 			if (i + 2 >= out_len)
 				break;
-			out[i++] = '\\';
+			out[i++] = esc[0];
+			out[i++] = esc[1];
+		} else if ((unsigned char)c < 0x20) {
+			if (i + 6 >= out_len)
+				break;
+			snprintf(&out[i], 7, "\\u%04x", (unsigned char)c);
+			i += 6;
+		} else {
+			out[i++] = c;
 		}
-		out[i++] = c;
 	}
 	out[i] = '\0';
 }
@@ -266,6 +300,9 @@ static bool parse_form_field(const char *body, const char *key, char *out,
 	size_t key_len = strlen(key);
 	const char *end;
 	size_t i = 0;
+
+	if (out_len == 0)
+		return false;
 
 	while (p != NULL) {
 		p = strstr(p, key);
