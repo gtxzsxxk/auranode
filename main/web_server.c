@@ -10,6 +10,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "lwip/sockets.h"
 #include "nvs_config.h"
 #include "stdlib.h"
 #include "string.h"
@@ -103,6 +104,70 @@ static void set_session_cookie(httpd_req_t *req, const char *sid)
 	snprintf(cookie, sizeof(cookie),
 		 "sid=%s; Secure; HttpOnly; SameSite=Strict", sid);
 	httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+}
+
+#define RATE_LIMIT_MAX_CLIENTS	8
+#define RATE_LIMIT_WINDOW_MS	10000
+#define RATE_LIMIT_MAX_REQUESTS 20
+
+typedef struct {
+	uint32_t ip_addr;
+	uint32_t window_start_ms;
+	uint8_t count;
+	bool used;
+} rate_limit_entry_t;
+
+static rate_limit_entry_t s_rate_table[RATE_LIMIT_MAX_CLIENTS];
+
+static bool rate_limit_check(httpd_req_t *req)
+{
+	struct sockaddr_in addr;
+	socklen_t len = sizeof(addr);
+	int sockfd = httpd_req_to_sockfd(req);
+
+	if (getpeername(sockfd, (struct sockaddr *)&addr, &len) != 0)
+		return true;
+
+	uint32_t ip = addr.sin_addr.s_addr;
+	uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+	int oldest_idx = 0;
+	uint32_t oldest_time = UINT32_MAX;
+
+	for (int i = 0; i < RATE_LIMIT_MAX_CLIENTS; i++) {
+		if (!s_rate_table[i].used) {
+			s_rate_table[i].used = true;
+			s_rate_table[i].ip_addr = ip;
+			s_rate_table[i].window_start_ms = now;
+			s_rate_table[i].count = 1;
+			return true;
+		}
+		if (s_rate_table[i].ip_addr == ip) {
+			if (now - s_rate_table[i].window_start_ms >
+			    RATE_LIMIT_WINDOW_MS) {
+				s_rate_table[i].window_start_ms = now;
+				s_rate_table[i].count = 1;
+			} else {
+				s_rate_table[i].count++;
+			}
+			return s_rate_table[i].count <= RATE_LIMIT_MAX_REQUESTS;
+		}
+		if (s_rate_table[i].window_start_ms < oldest_time) {
+			oldest_time = s_rate_table[i].window_start_ms;
+			oldest_idx = i;
+		}
+	}
+
+	/* Table full: evict oldest. */
+	s_rate_table[oldest_idx].ip_addr = ip;
+	s_rate_table[oldest_idx].window_start_ms = now;
+	s_rate_table[oldest_idx].count = 1;
+	return true;
+}
+
+static esp_err_t rate_limit_response(httpd_req_t *req)
+{
+	httpd_resp_set_status(req, "429 Too Many Requests");
+	return httpd_resp_sendstr(req, "Rate limited");
 }
 
 extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
@@ -237,6 +302,9 @@ static bool parse_form_field(const char *body, const char *key, char *out,
 
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	esp_err_t err = require_auth(req);
 
 	if (err != ESP_OK)
@@ -327,6 +395,9 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 
 static esp_err_t config_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	char buf[POST_BUF_SIZE + 1];
 	auranode_config_t cfg;
 	char ssid[WIFI_SSID_LEN];
@@ -372,6 +443,9 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 
 static esp_err_t api_config_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	char buf[POST_BUF_SIZE + 1];
 	auranode_config_t cfg;
 	esp_err_t err = require_auth(req);
@@ -412,6 +486,9 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
 
 static esp_err_t data_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	sensor_data_t data;
 	char json[128];
 	esp_err_t err = require_auth(req);
@@ -435,6 +512,9 @@ static esp_err_t data_get_handler(httpd_req_t *req)
 
 static esp_err_t network_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	network_state_t net;
 	const char *mode;
 	char json[512];
@@ -481,6 +561,9 @@ static esp_err_t network_get_handler(httpd_req_t *req)
 
 static esp_err_t config_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	auranode_config_t cfg;
 	char json[1024];
 	esp_err_t err = require_auth(req);
@@ -526,6 +609,9 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	wifi_scan_config_t scan_config = {0};
 	char chunk[160];
 	char esc_ssid[WIFI_SSID_LEN * 2 + 1];
@@ -588,6 +674,9 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 
 static esp_err_t reset_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	esp_err_t err = require_auth(req);
 
 	if (err != ESP_OK)
@@ -599,6 +688,9 @@ static esp_err_t reset_post_handler(httpd_req_t *req)
 
 static esp_err_t reboot_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	esp_err_t err = require_auth(req);
 
 	if (err != ESP_OK)
@@ -610,6 +702,9 @@ static esp_err_t reboot_post_handler(httpd_req_t *req)
 
 static esp_err_t api_login_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	char buf[POST_BUF_SIZE + 1];
 	char password[AP_PASSWORD_LEN];
 
@@ -635,6 +730,9 @@ static esp_err_t api_login_post_handler(httpd_req_t *req)
 
 static esp_err_t api_logout_post_handler(httpd_req_t *req)
 {
+	if (!rate_limit_check(req))
+		return rate_limit_response(req);
+
 	char cookie[256];
 
 	if (httpd_req_get_hdr_value_str(req, "Cookie", cookie,
