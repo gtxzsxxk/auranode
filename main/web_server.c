@@ -15,6 +15,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "system_commands.h"
+#include "time_utils.h"
 #include "wifi_manager.h"
 
 #define TAG	      "web_server"
@@ -47,8 +48,7 @@ static const char *create_session(void)
 		if (!s_sessions[i].active) {
 			s_sessions[i].active = true;
 			generate_session_id(s_sessions[i].sid, SESSION_LEN);
-			s_sessions[i].created_ms =
-			    (uint32_t)(esp_timer_get_time() / 1000ULL);
+			s_sessions[i].created_ms = (uint32_t)time_ms();
 			return s_sessions[i].sid;
 		}
 	}
@@ -129,7 +129,7 @@ static bool rate_limit_check(httpd_req_t *req)
 		return true;
 
 	uint32_t ip = addr.sin_addr.s_addr;
-	uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+	uint32_t now = (uint32_t)time_ms();
 	int oldest_idx = 0;
 	uint32_t oldest_time = UINT32_MAX;
 

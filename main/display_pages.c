@@ -9,6 +9,7 @@
 #include "nvs_config.h"
 #include "string_utils.h"
 #include "thermometer_icon.xbm"
+#include "time_utils.h"
 #include "u8g2.h"
 #include "uplink_task.h"
 #include "wifi_icon.xbm"
@@ -293,7 +294,7 @@ static void render_data_link_page(void)
 	uplink_public_state_t state = uplink_get_state();
 	const char *state_str;
 	char line[40];
-	uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+	uint32_t now_ms = (uint32_t)time_ms();
 	uint32_t elapsed_ms =
 	    state.last_success_ms > 0 ? now_ms - state.last_success_ms : 0;
 

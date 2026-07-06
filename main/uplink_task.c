@@ -10,6 +10,7 @@
 #include "mqtt_client.h"
 #include "sensor_state.h"
 #include "string.h"
+#include "time_utils.h"
 #include "wifi_manager.h"
 
 #include <stdio.h>
@@ -74,8 +75,7 @@ static void update_state(uplink_state_t state)
 static void update_last_success(void)
 {
 	xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-	s_public_state.last_success_ms =
-	    (uint32_t)(esp_timer_get_time() / 1000ULL);
+	s_public_state.last_success_ms = (uint32_t)time_ms();
 	xSemaphoreGive(s_state_mutex);
 }
 
