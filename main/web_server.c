@@ -14,6 +14,7 @@
 #include "sensor_state.h"
 #include "stdlib.h"
 #include "string.h"
+#include "strings.h"
 #include "system_commands.h"
 #include "time_utils.h"
 #include "wifi_manager.h"
@@ -66,6 +67,10 @@ static bool validate_session(const char *sid)
 	return false;
 }
 
+static bool session_extract_sid(const char *cookie, char *out, size_t out_len);
+static bool parse_bool_field(const char *body, const char *key, bool *out);
+static bool field_value_len(const char *body, const char *key, size_t *len);
+
 static bool is_authenticated(httpd_req_t *req)
 {
 	char cookie[256];
@@ -73,18 +78,9 @@ static bool is_authenticated(httpd_req_t *req)
 					sizeof(cookie)) != ESP_OK)
 		return false;
 
-	const char *sid_start = strstr(cookie, "sid=");
-	if (sid_start == NULL)
-		return false;
-
-	sid_start += 4;
 	char sid[SESSION_LEN + 1];
-	strncpy(sid, sid_start, SESSION_LEN);
-	sid[SESSION_LEN] = '\0';
-
-	char *end = strchr(sid, ';');
-	if (end != NULL)
-		*end = '\0';
+	if (!session_extract_sid(cookie, sid, sizeof(sid)))
+		return false;
 
 	return validate_session(sid);
 }
@@ -245,6 +241,101 @@ static void json_escape(char *out, size_t out_len, const char *in)
 		}
 	}
 	out[i] = '\0';
+}
+
+static bool session_extract_sid(const char *cookie, char *out, size_t out_len)
+{
+	const char *key = "sid";
+	size_t key_len = strlen(key);
+	const char *p = cookie;
+
+	while (p != NULL) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+
+		if (strncmp(p, "sid=", key_len + 1) == 0) {
+			p += key_len + 1;
+			size_t i = 0;
+			while (*p != '\0' && *p != ';' && i + 1 < out_len)
+				out[i++] = *p++;
+			out[i] = '\0';
+			return true;
+		}
+
+		p = strchr(p, ';');
+		if (p != NULL)
+			p++;
+	}
+
+	return false;
+}
+
+static bool parse_bool_field(const char *body, const char *key, bool *out)
+{
+	size_t key_len = strlen(key);
+	const char *p = body;
+
+	while (p != NULL) {
+		p = strstr(p, key);
+		if (p == NULL)
+			return false;
+		if ((p == body || p[-1] == '&') && p[key_len] == '=') {
+			p += key_len + 1;
+			const char *end = strchr(p, '&');
+			if (end == NULL)
+				end = p + strlen(p);
+			while (p < end && (*p == ' ' || *p == '\t'))
+				p++;
+			while (end > p &&
+			       (*(end - 1) == ' ' || *(end - 1) == '\t'))
+				end--;
+
+			size_t val_len = end - p;
+			bool is_true =
+			    (val_len == 1 && *p == '1') ||
+			    (val_len == 4 && strncasecmp(p, "true", 4) == 0) ||
+			    (val_len == 2 && strncasecmp(p, "on", 2) == 0);
+			bool is_false =
+			    (val_len == 1 && *p == '0') ||
+			    (val_len == 5 && strncasecmp(p, "false", 5) == 0) ||
+			    (val_len == 3 && strncasecmp(p, "off", 3) == 0);
+
+			if (is_true) {
+				*out = true;
+				return true;
+			}
+			if (is_false) {
+				*out = false;
+				return true;
+			}
+			ESP_LOGW(TAG, "Invalid boolean value for %s", key);
+			return false;
+		}
+		p += key_len;
+	}
+	return false;
+}
+
+static bool field_value_len(const char *body, const char *key, size_t *len)
+{
+	size_t key_len = strlen(key);
+	const char *p = body;
+
+	while (p != NULL) {
+		p = strstr(p, key);
+		if (p == NULL)
+			return false;
+		if ((p == body || p[-1] == '&') && p[key_len] == '=') {
+			p += key_len + 1;
+			const char *end = strchr(p, '&');
+			if (end == NULL)
+				end = p + strlen(p);
+			*len = end - p;
+			return true;
+		}
+		p += key_len;
+	}
+	return false;
 }
 
 #define WIFI_SSID_MAX_LEN   (WIFI_SSID_LEN - 1)
@@ -770,16 +861,9 @@ static esp_err_t api_logout_post_handler(httpd_req_t *req)
 
 	if (httpd_req_get_hdr_value_str(req, "Cookie", cookie,
 					sizeof(cookie)) == ESP_OK) {
-		const char *sid_start = strstr(cookie, "sid=");
-		if (sid_start != NULL) {
-			char sid[SESSION_LEN + 1];
+		char sid[SESSION_LEN + 1];
 
-			sid_start += 4;
-			strncpy(sid, sid_start, SESSION_LEN);
-			sid[SESSION_LEN] = '\0';
-			char *end = strchr(sid, ';');
-			if (end != NULL)
-				*end = '\0';
+		if (session_extract_sid(cookie, sid, sizeof(sid))) {
 			for (int i = 0; i < MAX_SESSIONS; i++) {
 				if (s_sessions[i].active &&
 				    strcmp(s_sessions[i].sid, sid) == 0) {
