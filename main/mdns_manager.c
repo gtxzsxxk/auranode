@@ -34,7 +34,7 @@ esp_err_t mdns_manager_start(const char *hostname)
 		return err;
 	}
 
-	err = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+	err = mdns_service_add(NULL, "_https", "_tcp", 443, NULL, 0);
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "mdns_service_add failed: %s",
 			 esp_err_to_name(err));
