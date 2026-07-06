@@ -93,7 +93,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 			     mode == WIFI_MODE_APSTA) &&
 			    s_sta_configured) {
 				ESP_LOGW(TAG, "Reconnecting to STA");
-				esp_wifi_connect();
+				esp_err_t conn_err = esp_wifi_connect();
+				if (conn_err != ESP_OK) {
+					ESP_LOGE(TAG, "Reconnect failed: %s",
+						 esp_err_to_name(conn_err));
+				}
 			}
 			break;
 		}
