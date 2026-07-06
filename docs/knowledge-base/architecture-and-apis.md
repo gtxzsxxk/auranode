@@ -141,10 +141,12 @@ idf_component_register(SRCS "auranode_main.c" "scd41.c" "display.c"
                            "display_pages.c" "lifecycle.c" "wifi_manager.c"
                            "mdns_manager.c" "nvs_config.c" "system_commands.c"
                            "web_server.c" "uplink_task.c" "string_utils.c"
+                           "cert_manager.c" "config_manager.c"
                        PRIV_REQUIRES spi_flash
                        REQUIRES esp_driver_i2c nixy4__u8g2 esp_timer
                                 esp_wifi esp_netif esp_event nvs_flash
-                                mdns efuse esp_http_server mqtt)
+                                mdns efuse esp_http_server esp_https_server
+                                esp_http_client mqtt)
 ```
 
 (Adjust based on the actual implementation.)
@@ -229,23 +231,44 @@ These are used by `lifecycle.c` to tear down the bootstrap interfaces when boot-
 - `string_utf8_truncate_width(char *out, const char *in, size_t dest_size, u8g2_t *u8g2, u8g2_uint_t max_width_px)` — truncates until the rendered string fits the given pixel width.
 - `string_is_basic_latin(const char *in)` — returns `true` if every byte is ≤ 0x7F.
 
-## Web-server field-length validation
+## Web server
 
-`main/web_server.c` validates the lengths of form fields in `/api/config` before saving them to NVS. The limits are derived from `nvs_config.h`:
+The web server (`main/web_server.c`) is HTTPS-only on port 443. It uses an
+ESP-IDF `esp_https_server` with a device-specific RSA self-signed certificate and
+private key loaded from NVS by `cert_manager`. There is no HTTP port.
+
+Authentication is session-based:
+
+- `POST /api/login` accepts the AP password as `password` and returns a
+  `Set-Cookie: sid=...; Secure; HttpOnly; SameSite=Strict` header.
+- `POST /api/logout` clears the session cookie.
+- All other endpoints require a valid `sid` cookie; otherwise they return
+  HTTP 401.
+
+Rate limiting is applied per client IP: 20 requests within a 10-second window;
+excess requests receive HTTP 429.
+
+Sensitive fields (`mqtt_pass`, `wifi_pass`) are never returned by
+`GET /api/config`, and POST bodies are not logged.
+
+### Field-length validation
+
+`main/web_server.c` validates the lengths of form fields in `/api/config`
+before saving them to NVS. The limits are derived from `nvs_config.h`:
 
 | Field | Max length (bytes) | Config field |
 |---|---|---|
 | `wifi_ssid` | 32 | `auranode_config_t.wifi_ssid` |
 | `wifi_pass` | 64 | `auranode_config_t.wifi_pass` |
 | `uplink_device_name` | 32 | `auranode_config_t.uplink_device_name` |
-| `tb_host` | 63 | `auranode_config_t.tb_host` |
-| `tb_token` | 63 | `auranode_config_t.tb_token` |
 | `mqtt_host` | 63 | `auranode_config_t.mqtt_host` |
 | `mqtt_user` | 31 | `auranode_config_t.mqtt_user` |
 | `mqtt_pass` | 63 | `auranode_config_t.mqtt_pass` |
 | `mqtt_topic` | 63 | `auranode_config_t.mqtt_topic` |
+| `http_url` | 128 | `auranode_config_t.http_url` |
 
-Validation returns HTTP 400 if any field exceeds its limit.
+Validation returns HTTP 400 if any field exceeds its limit. The legacy
+ThingsBoard fields (`tb_host`, `tb_token`) have been removed.
 
 ## NVS key map
 
@@ -255,10 +278,70 @@ Validation returns HTTP 400 if any field exceeds its limit.
 - `uplink_intval_s` — `uplink_interval_s`
 - `wifi_ssid`, `wifi_pass`
 - `uplink_mode`
-- `tb_host`, `tb_token`
 - `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`, `mqtt_topic`
+- `http_url`, `http_insec` — HTTP/HTTPS uplink URL and insecure-skip flag
+- `ap_password` — generated per-device AP/web-admin password
+- `device_cert`, `device_key` — HTTPS certificate and private key
 
-Older firmware stored `uplink_device_name` under the key `device_name`. On load, if `uplink_dev_name` is not present, the firmware falls back to `device_name` and uses that value. New saves always write `uplink_dev_name`.
+Older firmware stored `uplink_device_name` under the key `device_name`. On load, if `uplink_dev_name` is not present, the firmware falls back to `device_name` and uses that value. New saves always write `uplink_dev_name`. The legacy ThingsBoard keys (`tb_host`, `tb_token`) are no longer used.
+
+NVS encryption is enabled via `CONFIG_NVS_ENCRYPTION=y`. At first boot, if no encryption key configuration exists, `nvs_flash_generate_keys()` creates one. Factory reset erases the entire `nvs` partition with `nvs_flash_erase_partition("nvs")` so all configuration (including keys and certificates) is wiped.
+
+## Device identity and AP password
+
+The device identity is the hardware-derived AP SSID (`auranode-XXXX`, based on
+last two bytes of the factory MAC). This is used for:
+
+- Wi-Fi AP broadcast
+- mDNS hostname (`auranode-XXXX.local`)
+- OLED setup page
+
+`uplink_device_name` is **only** the MQTT/HTTP client ID and is configurable
+via the web UI; it does not affect AP SSID or mDNS.
+
+At first boot, `config_manager_generate_ap_password()` creates a random
+12-character alphanumeric AP password and stores it in NVS under `ap_password`.
+The same password is used for Wi-Fi AP authentication and for web admin login.
+
+## HTTPS certificate and CA bundle
+
+Build-time tooling generates the device certificate and CA bundle:
+
+- `tools/generate_device_cert.py` — creates RSA 2048-bit self-signed cert/key.
+- `tools/build_ca_bundle.py` — concatenates `./certs/*.pem` into
+  `build/ca_bundle.pem`.
+- `tools/build_nvs_with_cert.py` — builds `build/nvs_config.bin` containing
+  `device_cert` and `device_key`.
+
+`main/cert_manager.c` loads the cert/key from NVS at runtime. `main/web_server.c`
+passes them to `esp_https_server`. The CA bundle is embedded via
+`target_add_binary_data(... BINARY)` and referenced by `uplink_task.c` as
+`_binary_ca_bundle_pem_start` / `_binary_ca_bundle_pem_end`.
+
+## Uplink modes
+
+`main/uplink_task.c` supports three `uplink_mode` values:
+
+- `none` — uplink task is idle.
+- `mqtt` — connects to `mqtt_host:mqtt_port` using `mqtt_user`/`mqtt_pass`.
+  Port `8883` selects TLS with the embedded CA bundle; other ports use plain TCP.
+- `http` — POSTs JSON telemetry to `http_url`. HTTPS uses the embedded CA bundle
+  unless `http_insecure` is set, which also skips certificate CN verification.
+
+The legacy `thingsboard` mode has been removed.
+
+## Release build
+
+For production, run:
+
+```bash
+KEY_DIR=/secure/path/to/keys ./tools/release_build.sh
+```
+
+This enables Secure Boot V2 and Flash Encryption via
+`sdkconfig.defaults.release`. Release builds use HMAC-based NVS key protection
+with a configured eFuse key ID, relying on Flash Encryption to protect the key
+material. Keep `KEY_DIR` outside the repository and back it up safely.
 
 ## References
 
