@@ -1,6 +1,7 @@
 #include "display_pages.h"
 
 #include "battery_icon.xbm"
+#include "config_manager.h"
 #include "droplet_icon.xbm"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -255,26 +256,25 @@ static void render_setup_page(lifecycle_phase_t phase,
 		draw_safe_label("STA IP: ", net->sta_ip, 4, BODY_LINE_3,
 				OLED_WIDTH - 2 * BODY_MARGIN);
 
-		snprintf(hostname, sizeof(hostname), "%s.local", net->ap_ssid);
-		string_utf8_safe_copy(line, hostname, sizeof(line));
-		string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
-					   OLED_WIDTH - 2 * BODY_MARGIN);
-		u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, line);
-	} else if (net->ap_active) {
-		draw_safe_label("WiFi: ", net->ap_ssid, 4, BODY_LINE_2,
-				OLED_WIDTH - 2 * BODY_MARGIN);
-
-		snprintf(line, sizeof(line), "Pass: openair123");
-		u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
-
-		draw_safe_label("IP: ", ap_ip, 4, BODY_LINE_4,
-				OLED_WIDTH - 2 * BODY_MARGIN);
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, "https://");
 
 		snprintf(hostname, sizeof(hostname), "%s.local", net->ap_ssid);
 		string_utf8_safe_copy(line, hostname, sizeof(line));
 		string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
 					   OLED_WIDTH - 2 * BODY_MARGIN);
 		u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, line);
+	} else if (net->ap_active) {
+		draw_safe_label("WiFi: ", net->ap_ssid, 4, BODY_LINE_2,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+
+		snprintf(line, sizeof(line), "Pass: %s",
+			 config_manager_get_ap_password());
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
+
+		draw_safe_label("IP: ", ap_ip, 4, BODY_LINE_4,
+				OLED_WIDTH - 2 * BODY_MARGIN);
+
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_5, "https://192.168.4.1");
 	} else {
 		u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, "Not connected");
 		u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, "Power cycle");
