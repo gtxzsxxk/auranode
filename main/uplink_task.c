@@ -4,6 +4,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_tls_errors.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -13,12 +14,13 @@
 
 #include <stdio.h>
 
-#define TAG		   "uplink"
-#define TASK_STACK_SIZE	   8192
-#define TASK_PRIORITY	   3
-#define CONNECT_TIMEOUT_MS 10000
-#define BACKOFF_INITIAL_MS 2000
-#define BACKOFF_MAX_MS	   60000
+#define TAG			 "uplink"
+#define TASK_STACK_SIZE		 8192
+#define TASK_PRIORITY		 3
+#define CONNECT_TIMEOUT_MS	 10000
+#define BACKOFF_INITIAL_MS	 2000
+#define BACKOFF_MAX_MS		 60000
+#define CLIENT_ERROR_INTERVAL_MS 60000
 
 extern const uint8_t ca_bundle_pem_start[] asm("_binary_ca_bundle_pem_start");
 extern const uint8_t ca_bundle_pem_end[] asm("_binary_ca_bundle_pem_end");
@@ -28,6 +30,7 @@ static uplink_public_state_t s_public_state;
 static SemaphoreHandle_t s_state_mutex;
 static TaskHandle_t s_task_handle;
 static volatile bool s_mqtt_connected;
+static char s_ca_bundle_pem[4096];
 
 static const char *state_name(uplink_state_t state)
 {
@@ -45,12 +48,27 @@ static const char *state_name(uplink_state_t state)
 	}
 }
 
-static void update_state(uplink_state_t state)
+static void update_state_ex(uplink_state_t state,
+			    uplink_error_category_t category, int status_code,
+			    const char *text)
 {
 	xSemaphoreTake(s_state_mutex, portMAX_DELAY);
 	s_public_state.state = state;
+	s_public_state.last_error_category = category;
+	s_public_state.last_status_code = status_code;
+	if (text != NULL) {
+		strlcpy(s_public_state.last_error_text, text,
+			sizeof(s_public_state.last_error_text));
+	} else {
+		s_public_state.last_error_text[0] = '\0';
+	}
 	xSemaphoreGive(s_state_mutex);
-	ESP_LOGI(TAG, "State: %s", state_name(state));
+	ESP_LOGW(TAG, "State: %s", state_name(state));
+}
+
+static void update_state(uplink_state_t state)
+{
+	update_state_ex(state, UPLINK_ERR_NONE, 0, "");
 }
 
 static void update_last_success(void)
@@ -106,7 +124,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
 		s_mqtt_connected = true;
 		if (s_task_handle != NULL)
 			xTaskNotifyGive(s_task_handle);
-		ESP_LOGI(TAG, "MQTT connected");
+		ESP_LOGW(TAG, "MQTT connected");
 		break;
 	case MQTT_EVENT_DISCONNECTED:
 		s_mqtt_connected = false;
@@ -146,15 +164,32 @@ static esp_err_t build_mqtt_config(esp_mqtt_client_config_t *mqtt_cfg)
 
 	if (s_config.mqtt_port == 8883) {
 		mqtt_cfg->broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
-		mqtt_cfg->broker.verification.certificate =
-		    (const char *)ca_bundle_pem_start;
-		mqtt_cfg->broker.verification.certificate_len =
-		    ca_bundle_pem_end - ca_bundle_pem_start;
+		/* ESP-IDF treats non-zero certificate_len as DER; pass a
+		 * null-terminated PEM buffer with len==0 so it is parsed as
+		 * PEM.
+		 */
+		mqtt_cfg->broker.verification.certificate = s_ca_bundle_pem;
+		mqtt_cfg->broker.verification.certificate_len = 0;
 	} else {
 		mqtt_cfg->broker.address.transport = MQTT_TRANSPORT_OVER_TCP;
 	}
 
 	return ESP_OK;
+}
+
+static bool load_ca_bundle(void)
+{
+	size_t len = (size_t)(ca_bundle_pem_end - ca_bundle_pem_start);
+
+	if (len == 0 || len >= sizeof(s_ca_bundle_pem)) {
+		ESP_LOGE(TAG, "CA bundle too large or empty (%zu bytes)", len);
+		return false;
+	}
+
+	memcpy(s_ca_bundle_pem, ca_bundle_pem_start, len);
+	s_ca_bundle_pem[len] = '\0';
+	ESP_LOGW(TAG, "CA bundle loaded, %zu bytes", len);
+	return true;
 }
 
 static uint32_t next_backoff(uint32_t current)
@@ -164,6 +199,157 @@ static uint32_t next_backoff(uint32_t current)
 	if (next > BACKOFF_MAX_MS || next < current)
 		next = BACKOFF_MAX_MS;
 	return next;
+}
+
+static bool category_uses_backoff(uplink_error_category_t category)
+{
+	switch (category) {
+	case UPLINK_ERR_CLIENT:
+	case UPLINK_ERR_TLS_CERT:
+		return false;
+	default:
+		return true;
+	}
+}
+
+static void categorize_http_failure(esp_http_client_handle_t client,
+				    esp_err_t err, int status_code,
+				    uplink_error_category_t *category,
+				    int *out_status, char *text,
+				    size_t text_size)
+{
+	*out_status = status_code;
+
+	if (err == ESP_OK && status_code >= 200 && status_code < 300) {
+		*category = UPLINK_ERR_NONE;
+		if (status_code == 200)
+			strlcpy(text, "200 OK", text_size);
+		else
+			snprintf(text, text_size, "%d OK", status_code);
+		return;
+	}
+
+	if (status_code >= 300 && status_code < 400) {
+		*category = UPLINK_ERR_CLIENT;
+		strlcpy(text, "3xx Redirect", text_size);
+		return;
+	}
+
+	if (status_code >= 400 && status_code < 500) {
+		*category = UPLINK_ERR_CLIENT;
+		switch (status_code) {
+		case 400:
+			strlcpy(text, "400 Bad Request", text_size);
+			break;
+		case 401:
+			strlcpy(text, "401 Unauthorized", text_size);
+			break;
+		case 403:
+			strlcpy(text, "403 Forbidden", text_size);
+			break;
+		case 404:
+			strlcpy(text, "404 Not Found", text_size);
+			break;
+		case 405:
+			strlcpy(text, "405 Not Allowed", text_size);
+			break;
+		case 429:
+			strlcpy(text, "429 Too Many", text_size);
+			break;
+		default:
+			strlcpy(text, "4xx Client", text_size);
+			break;
+		}
+		return;
+	}
+
+	if (status_code >= 500 && status_code < 600) {
+		*category = UPLINK_ERR_SERVER;
+		switch (status_code) {
+		case 500:
+			strlcpy(text, "500 Server", text_size);
+			break;
+		case 502:
+			strlcpy(text, "502 Bad Gateway", text_size);
+			break;
+		case 503:
+			strlcpy(text, "503 Unavailable", text_size);
+			break;
+		case 504:
+			strlcpy(text, "504 Gateway T/O", text_size);
+			break;
+		default:
+			strlcpy(text, "5xx Server", text_size);
+			break;
+		}
+		return;
+	}
+
+	switch (err) {
+	case ESP_ERR_HTTP_CONNECT: {
+		int tls_code = 0;
+		int tls_flags = 0;
+
+		(void)esp_http_client_get_and_clear_last_tls_error(
+		    client, &tls_code, &tls_flags);
+
+		if (tls_code == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) {
+			*category = UPLINK_ERR_DNS;
+			strlcpy(text, "DNS fail", text_size);
+		} else if (tls_flags != 0) {
+			*category = UPLINK_ERR_TLS_CERT;
+			strlcpy(text, "TLS cert", text_size);
+		} else if (tls_code == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) {
+			*category = UPLINK_ERR_TIMEOUT;
+			strlcpy(text, "TLS timeout", text_size);
+		} else if (tls_code ==
+			   ESP_ERR_ESP_TLS_SERVER_HANDSHAKE_TIMEOUT) {
+			*category = UPLINK_ERR_TIMEOUT;
+			strlcpy(text, "TLS timeout", text_size);
+		} else if (tls_code != 0) {
+			*category = UPLINK_ERR_TLS;
+			strlcpy(text, "TLS fail", text_size);
+		} else {
+			*category = UPLINK_ERR_TRANSPORT;
+			strlcpy(text, "Connect fail", text_size);
+		}
+		break;
+	}
+	case ESP_ERR_HTTP_WRITE_DATA:
+		*category = UPLINK_ERR_TRANSPORT;
+		strlcpy(text, "Send fail", text_size);
+		break;
+	case ESP_ERR_HTTP_FETCH_HEADER:
+		*category = UPLINK_ERR_TRANSPORT;
+		strlcpy(text, "Read fail", text_size);
+		break;
+	case ESP_ERR_HTTP_READ_TIMEOUT:
+	case ESP_ERR_HTTP_EAGAIN:
+		*category = UPLINK_ERR_TIMEOUT;
+		strlcpy(text, "Timeout", text_size);
+		break;
+	case ESP_ERR_HTTP_CONNECTION_CLOSED:
+		*category = UPLINK_ERR_TRANSPORT;
+		strlcpy(text, "Conn reset", text_size);
+		break;
+	case ESP_ERR_HTTP_INCOMPLETE_DATA:
+		*category = UPLINK_ERR_TRANSPORT;
+		strlcpy(text, "Incomplete", text_size);
+		break;
+	case ESP_ERR_HTTP_INVALID_TRANSPORT:
+	case ESP_ERR_INVALID_ARG:
+		*category = UPLINK_ERR_CLIENT;
+		strlcpy(text, "Bad URL", text_size);
+		break;
+	case ESP_ERR_HTTP_MAX_REDIRECT:
+		*category = UPLINK_ERR_CLIENT;
+		strlcpy(text, "Redirect", text_size);
+		break;
+	default:
+		*category = UPLINK_ERR_UNKNOWN;
+		strlcpy(text, "Upload fail", text_size);
+		break;
+	}
 }
 
 static void mqtt_publish_loop(uint32_t *backoff_ms)
@@ -228,7 +414,7 @@ static void mqtt_publish_loop(uint32_t *backoff_ms)
 				ESP_LOGE(TAG, "Publish failed, id=%d", msg_id);
 			} else {
 				update_last_success();
-				ESP_LOGI(TAG, "Published telemetry, id=%d",
+				ESP_LOGW(TAG, "Published telemetry, id=%d",
 					 msg_id);
 			}
 		}
@@ -248,14 +434,17 @@ static void http_publish_loop(uint32_t *backoff_ms)
 
 	if (s_config.http_url[0] == '\0') {
 		ESP_LOGW(TAG, "HTTP URL not configured, retry in %u ms",
-			 *backoff_ms);
-		update_state(UPLINK_STATE_DISCONNECTED);
-		vTaskDelay(pdMS_TO_TICKS(*backoff_ms));
-		*backoff_ms = next_backoff(*backoff_ms);
+			 CLIENT_ERROR_INTERVAL_MS);
+		update_state_ex(UPLINK_STATE_DISCONNECTED, UPLINK_ERR_CLIENT, 0,
+				"Bad URL");
+		vTaskDelay(pdMS_TO_TICKS(CLIENT_ERROR_INTERVAL_MS));
 		return;
 	}
 
-	update_state(UPLINK_STATE_CONNECTED);
+	ESP_LOGW(TAG, "HTTP publish start: url=%s insecure=%s",
+		 s_config.http_url, s_config.http_insecure ? "yes" : "no");
+
+	update_state(UPLINK_STATE_CONNECTING);
 
 	while (sta_has_ip()) {
 		if (!build_payload(payload, sizeof(payload))) {
@@ -267,12 +456,12 @@ static void http_publish_loop(uint32_t *backoff_ms)
 		esp_http_client_config_t cfg = {
 		    .url = s_config.http_url,
 		    .method = HTTP_METHOD_POST,
-		    .cert_pem = s_config.http_insecure
-				    ? NULL
-				    : (const char *)ca_bundle_pem_start,
-		    .cert_len = s_config.http_insecure
-				    ? 0
-				    : (ca_bundle_pem_end - ca_bundle_pem_start),
+		    /* cert_len==0 tells esp_http_client that cert_pem is a
+		     * null-terminated PEM string; non-zero lengths are treated
+		     * as DER.
+		     */
+		    .cert_pem = s_config.http_insecure ? NULL : s_ca_bundle_pem,
+		    .cert_len = 0,
 		    .skip_cert_common_name_check = s_config.http_insecure,
 		    .timeout_ms = 10000,
 		};
@@ -280,9 +469,9 @@ static void http_publish_loop(uint32_t *backoff_ms)
 		esp_http_client_handle_t client = esp_http_client_init(&cfg);
 		if (client == NULL) {
 			ESP_LOGE(TAG, "HTTP client init failed");
-			update_state(UPLINK_STATE_DISCONNECTED);
-			vTaskDelay(pdMS_TO_TICKS(*backoff_ms));
-			*backoff_ms = next_backoff(*backoff_ms);
+			update_state_ex(UPLINK_STATE_DISCONNECTED,
+					UPLINK_ERR_CLIENT, 0, "Client init");
+			vTaskDelay(pdMS_TO_TICKS(CLIENT_ERROR_INTERVAL_MS));
 			return;
 		}
 
@@ -293,18 +482,40 @@ static void http_publish_loop(uint32_t *backoff_ms)
 
 		esp_err_t err = esp_http_client_perform(client);
 		int status = esp_http_client_get_status_code(client);
+		int content_len = esp_http_client_get_content_length(client);
 
-		if (err == ESP_OK && status == 200) {
+		uplink_error_category_t category;
+		int out_status;
+		char error_text[UPLINK_ERROR_TEXT_LEN];
+
+		categorize_http_failure(client, err, status, &category,
+					&out_status, error_text,
+					sizeof(error_text));
+
+		if (category == UPLINK_ERR_NONE) {
+			update_state_ex(UPLINK_STATE_CONNECTED, UPLINK_ERR_NONE,
+					out_status, error_text);
 			update_last_success();
-			ESP_LOGI(TAG, "HTTP publish succeeded, status=%d",
-				 status);
+			ESP_LOGW(TAG, "HTTP publish succeeded, status=%d",
+				 out_status);
 			*backoff_ms = BACKOFF_INITIAL_MS;
 		} else {
-			ESP_LOGW(TAG, "HTTP publish failed, err=%s status=%d",
-				 esp_err_to_name(err), status);
-			update_state(UPLINK_STATE_DISCONNECTED);
-			vTaskDelay(pdMS_TO_TICKS(*backoff_ms));
-			*backoff_ms = next_backoff(*backoff_ms);
+			uint32_t retry_ms = category_uses_backoff(category)
+						? *backoff_ms
+						: CLIENT_ERROR_INTERVAL_MS;
+
+			ESP_LOGW(TAG,
+				 "HTTP publish failed, status=%d text=%s "
+				 "err=%s content_len=%d url=%s",
+				 out_status, error_text, esp_err_to_name(err),
+				 content_len, s_config.http_url);
+			update_state_ex(UPLINK_STATE_DISCONNECTED, category,
+					out_status, error_text);
+			vTaskDelay(pdMS_TO_TICKS(retry_ms));
+			if (category_uses_backoff(category))
+				*backoff_ms = next_backoff(*backoff_ms);
+			else
+				*backoff_ms = CLIENT_ERROR_INTERVAL_MS;
 			esp_http_client_cleanup(client);
 			return;
 		}
@@ -324,6 +535,11 @@ static void uplink_loop(void *pvParameters)
 	(void)pvParameters;
 	uint32_t backoff_ms = BACKOFF_INITIAL_MS;
 
+	ESP_LOGI(TAG, "Uplink config: mode=%s interval=%u url=%s insecure=%s",
+		 s_config.uplink_mode, s_config.uplink_interval_s,
+		 s_config.http_url[0] != '\0' ? s_config.http_url : "(none)",
+		 s_config.http_insecure ? "yes" : "no");
+
 	while (1) {
 		if (strcmp(s_config.uplink_mode, "none") == 0 ||
 		    s_config.uplink_interval_s == 0) {
@@ -334,9 +550,13 @@ static void uplink_loop(void *pvParameters)
 
 		if (!sta_has_ip()) {
 			update_state(UPLINK_STATE_DISCONNECTED);
+			ESP_LOGD(TAG, "STA has no IP, waiting");
 			vTaskDelay(pdMS_TO_TICKS(2000));
 			continue;
 		}
+
+		ESP_LOGW(TAG, "STA has IP, starting %s publish loop",
+			 s_config.uplink_mode);
 
 		if (strcmp(s_config.uplink_mode, "mqtt") == 0) {
 			mqtt_publish_loop(&backoff_ms);
@@ -357,6 +577,11 @@ void uplink_task_start(const auranode_config_t *cfg)
 	if (cfg == NULL)
 		return;
 
+	if (!load_ca_bundle()) {
+		ESP_LOGE(TAG, "Failed to load CA bundle, uplink disabled");
+		return;
+	}
+
 	s_config = *cfg;
 	s_public_state = (uplink_public_state_t){
 	    .state = strcmp(s_config.uplink_mode, "none") == 0
@@ -364,6 +589,9 @@ void uplink_task_start(const auranode_config_t *cfg)
 			 : UPLINK_STATE_DISCONNECTED,
 	    .last_success_ms = 0,
 	    .interval_s = s_config.uplink_interval_s,
+	    .last_status_code = 0,
+	    .last_error_category = UPLINK_ERR_NONE,
+	    .last_error_text = "",
 	};
 	strlcpy(s_public_state.mode, s_config.uplink_mode,
 		sizeof(s_public_state.mode));

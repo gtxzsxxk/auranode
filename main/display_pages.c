@@ -251,9 +251,15 @@ static void render_setup_page(lifecycle_phase_t phase,
 	draw_centered_text("Setup", BODY_LINE_1);
 
 	if (net->sta_connected) {
-		u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, "Open in browser:");
+		/* The AP password is also the web admin password; keep it
+		 * visible after the device joins the user's Wi-Fi so the login
+		 * page can be reached via the STA IP or mDNS hostname.
+		 */
+		snprintf(line, sizeof(line), "Pass: %s",
+			 config_manager_get_ap_password());
+		u8g2_DrawStr(&u8g2, 4, BODY_LINE_2, line);
 
-		draw_safe_label("STA IP: ", net->sta_ip, 4, BODY_LINE_3,
+		draw_safe_label("IP: ", net->sta_ip, 4, BODY_LINE_3,
 				OLED_WIDTH - 2 * BODY_MARGIN);
 
 		u8g2_DrawStr(&u8g2, 4, BODY_LINE_4, "https://");
@@ -321,7 +327,13 @@ static void render_data_link_page(void)
 	snprintf(line, sizeof(line), "State: %s", state_str);
 	u8g2_DrawStr(&u8g2, 4, BODY_LINE_3, line);
 
-	if (state.last_success_ms > 0) {
+	if (state.last_error_category != UPLINK_ERR_NONE) {
+		/* Show the specific failure reason; internal state stays broad.
+		 */
+		strlcpy(line, state.last_error_text, sizeof(line));
+		string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
+					   OLED_WIDTH - 2 * BODY_MARGIN);
+	} else if (state.last_success_ms > 0) {
 		uint32_t elapsed_s = elapsed_ms / 1000;
 
 		if (elapsed_s > 999) {

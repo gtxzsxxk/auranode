@@ -146,7 +146,7 @@ idf_component_register(SRCS "auranode_main.c" "scd41.c" "display.c"
                        REQUIRES esp_driver_i2c nixy4__u8g2 esp_timer
                                 esp_wifi esp_netif esp_event nvs_flash
                                 mdns efuse esp_http_server esp_https_server
-                                esp_http_client mqtt)
+                                esp_http_client mqtt esp-tls)
 ```
 
 (Adjust based on the actual implementation.)
@@ -239,11 +239,13 @@ private key loaded from NVS by `cert_manager`. There is no HTTP port.
 
 Authentication is session-based:
 
+- `GET /` serves the gzipped single-page setup dashboard and is public, so the
+  user can load the login UI on the first visit.
 - `POST /api/login` accepts the AP password as `password` and returns a
   `Set-Cookie: sid=...; Secure; HttpOnly; SameSite=Strict` header.
 - `POST /api/logout` clears the session cookie.
-- All other endpoints require a valid `sid` cookie; otherwise they return
-  HTTP 401.
+- All `/api/*` data/configuration/control endpoints and `POST /config` require a
+  valid `sid` cookie; otherwise they return HTTP 401.
 
 Rate limiting is applied per client IP: 20 requests within a 10-second window;
 excess requests receive HTTP 429.
@@ -298,8 +300,9 @@ last two bytes of the factory MAC). This is used for:
 `uplink_device_name` is **only** the MQTT/HTTP client ID and is configurable
 via the web UI; it does not affect AP SSID or mDNS.
 
-At first boot, `config_manager_generate_ap_password()` creates a random
-12-character alphanumeric AP password and stores it in NVS under `ap_password`.
+At first boot, `config_manager_generate_ap_password()` creates an 8-character
+AP password — four identical letters (same case) followed by four random digits
+(e.g. `AAAA1234` or `cccc5678`) — and stores it in NVS under `ap_password`.
 The same password is used for Wi-Fi AP authentication and for web admin login.
 
 ## HTTPS certificate and CA bundle
@@ -318,9 +321,19 @@ than from NVS. This keeps HTTPS working after factory reset, because the
 certificate is part of the firmware image and not stored in the erased NVS
 partition.
 
-The CA bundle is embedded via `target_add_binary_data(... BINARY)` and
-referenced by `uplink_task.c` as `_binary_ca_bundle_pem_start` /
-`_binary_ca_bundle_pem_end`.
+The CA bundle is embedded via `target_add_binary_data(... BINARY)` and copied
+into a null-terminated RAM buffer at startup. ESP-IDF v6.0.2 treats a non-zero
+`cert_len` / `certificate_len` as DER encoding, so both the HTTP client and the
+MQTT client must be given `cert_len == 0` and a null-terminated PEM buffer. The
+same applies to the MQTT broker verification certificate when using TLS.
+
+## Wi-Fi manager
+
+`main/wifi_manager.c` starts the device in `APSTA` mode and connects to a saved
+STA SSID if one exists in NVS. If the STA association drops (e.g. transient
+`WIFI_REASON_ASSOC_LEAVE`), the event handler automatically calls
+`esp_wifi_connect()` again unless the device has intentionally been switched to
+`AP`-only mode. This keeps the uplink task running after brief disconnections.
 
 Use `-DDEVICE_HOSTNAME=auranode-XXXX.local` when running `idf.py build` to set
 the certificate CN/SAN for a specific device image.
@@ -336,6 +349,62 @@ the certificate CN/SAN for a specific device image.
   unless `http_insecure` is set, which also skips certificate CN verification.
 
 The legacy `thingsboard` mode has been removed.
+
+### HTTP(S) error categorization and retry policy
+
+`main/uplink_task.h` defines `uplink_error_category_t` and extends
+`uplink_public_state_t` with `last_status_code`, `last_error_category`, and
+`last_error_text[20]`. The HTTP publish path in `main/uplink_task.c` maps each
+HTTP response code and ESP transport error to a category and a short OLED-safe
+text string.
+
+HTTP status code handling:
+
+| Status | Category | OLED text example |
+|---|---|---|
+| `200` | success | `200 OK` |
+| `3xx` | client/config | `3xx Redirect` |
+| `400` | client/config | `400 Bad Request` |
+| `401` | client/config | `401 Unauthorized` |
+| `403` | client/config | `403 Forbidden` |
+| `404` | client/config | `404 Not Found` |
+| `405` | client/config | `405 Not Allowed` |
+| `429` | client/config | `429 Too Many` |
+| other `4xx` | client/config | `4xx Client` |
+| `500`/`502`/`503`/`504` | server | `500 Server`, `502 Bad Gateway`, etc. |
+| other `5xx` | server | `5xx Server` |
+
+Transport/TLS/DNS errors are categorized by the underlying `esp_err_t` and, for
+TLS failures, by `esp_http_client_get_and_clear_last_tls_error()`:
+
+| Error source | Category | OLED text example |
+|---|---|---|
+| Hostname resolution failure | DNS | `DNS fail` |
+| Certificate/CN/hostname verification failure | TLS cert | `TLS cert` |
+| TLS handshake timeout | timeout | `TLS timeout` |
+| Other TLS handshake failure | TLS | `TLS fail` |
+| TCP connect failure | transport | `Connect fail` |
+| Send/read/reset/incomplete | transport | `Send fail`, `Read fail`, `Conn reset`, `Incomplete` |
+| Read timeout | timeout | `Timeout` |
+| Bad URL / invalid transport | client/config | `Bad URL` |
+| Too many redirects | client/config | `Redirect` |
+
+Retry policy:
+
+- `UPLINK_ERR_SERVER`, `UPLINK_ERR_TRANSPORT`, `UPLINK_ERR_TIMEOUT`,
+  `UPLINK_ERR_DNS`, `UPLINK_ERR_TLS`, and `UPLINK_ERR_UNKNOWN` use exponential
+  backoff from 2 s up to 60 s.
+- `UPLINK_ERR_CLIENT` and `UPLINK_ERR_TLS_CERT` (configuration or certificate
+  problems) retry at a fixed 60 s interval so a corrected configuration is
+  picked up quickly instead of waiting for a long backoff.
+- `UPLINK_ERR_NONE` resets the backoff to 2 s.
+
+The OLED Data Link page (`main/display_pages.c`) shows the broad internal state
+on line 3 (`State: Disconnected`/`Connecting`/`Connected`) and, whenever
+`last_error_category != UPLINK_ERR_NONE`, replaces the usual `Last: <x> s ago`
+line with `last_error_text`, truncated to the 120 px body width. This lets users
+see concrete failure reasons such as `401 Unauthorized` or `DNS fail` without
+changing the internal state machine.
 
 ## Release build
 

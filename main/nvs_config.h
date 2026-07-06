@@ -15,7 +15,7 @@
 #define TOPIC_LEN	       64
 #define USER_LEN	       32
 #define URL_LEN		       129
-#define AP_PASSWORD_LEN	       13
+#define AP_PASSWORD_LEN	       9
 
 typedef struct {
 	/*

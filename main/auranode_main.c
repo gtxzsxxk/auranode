@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lifecycle.h"
+#include "nvs.h"
 #include "nvs_config.h"
 #include "scd41.h"
 #include "sdkconfig.h"
@@ -130,6 +131,11 @@ void app_main(void)
 	{
 		esp_err_t ap_err = config_manager_load_ap_password();
 		if (ap_err == ESP_OK && !config_manager_is_ap_password_set()) {
+			ESP_ERROR_CHECK(config_manager_generate_ap_password());
+		} else if (ap_err == ESP_ERR_NVS_NOT_FOUND) {
+			ESP_LOGI(
+			    TAG,
+			    "AP password not found, generating new password");
 			ESP_ERROR_CHECK(config_manager_generate_ap_password());
 		} else if (ap_err != ESP_OK) {
 			ESP_LOGE(TAG, "Failed to load AP password: %s",

@@ -342,11 +342,11 @@ static esp_err_t root_get_handler(httpd_req_t *req)
 	if (!rate_limit_check(req))
 		return rate_limit_response(req);
 
-	esp_err_t err = require_auth(req);
-
-	if (err != ESP_OK)
-		return err;
-
+	/*
+	 * The root endpoint serves the single-page setup dashboard. It must be
+	 * publicly accessible so the user can load the login UI on the first
+	 * visit; only the REST API endpoints require session authentication.
+	 */
 	httpd_resp_set_type(req, "text/html");
 	httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
 	return httpd_resp_send(req, (const char *)index_html_gz_start,
@@ -801,14 +801,15 @@ esp_err_t web_server_start(void)
 	httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
 	httpd_handle_t server = NULL;
 
-	config.cacert_pem = (const uint8_t *)cert_manager_get_cert_pem();
-	config.cacert_len = strlen(cert_manager_get_cert_pem()) + 1;
+	config.servercert = (const uint8_t *)cert_manager_get_cert_pem();
+	config.servercert_len = strlen(cert_manager_get_cert_pem()) + 1;
 	config.prvtkey_pem = (const uint8_t *)cert_manager_get_key_pem();
 	config.prvtkey_len = strlen(cert_manager_get_key_pem()) + 1;
 	config.port_secure = 443;
 	config.httpd.task_priority = 4;
 	config.httpd.stack_size = 8192;
 	config.httpd.lru_purge_enable = true;
+	config.httpd.max_uri_handlers = 12;
 
 	if (httpd_ssl_start(&server, &config) != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to start HTTPS server");

@@ -78,32 +78,80 @@ void nvs_config_load_default(auranode_config_t *cfg)
 	cfg->mqtt_port = 1883;
 }
 
+#ifdef CONFIG_NVS_SEC_KEY_PROTECT_NONE
+/*
+ * Development builds set CONFIG_NVS_SEC_KEY_PROTECT_NONE, which tells the
+ * nvs_sec_provider component not to register any default scheme.  Without a
+ * registered scheme, nvs_flash_init() cannot initialize encrypted NVS.  We
+ * therefore register a minimal custom scheme here that derives per-device
+ * encryption/tweak keys from the factory MAC address.  This keeps NVS data
+ * encrypted on flash while avoiding any dependency on eFuse HMAC or flash
+ * encryption, and it does not require a separate nvs_keys partition.
+ */
+#define AURANODE_NVS_SCHEME_ID 2
+
+static void derive_nvs_keys_from_mac(uint8_t *eky, uint8_t *tky)
+{
+	uint8_t mac[6];
+
+	ESP_ERROR_CHECK(esp_efuse_mac_get_default(mac));
+	for (int i = 0; i < NVS_KEY_SIZE; i++) {
+		eky[i] = mac[i % 6] ^ (uint8_t)(i * 7) ^ 0xA5U;
+		tky[i] = mac[i % 6] ^ (uint8_t)(i * 13) ^ 0x5AU;
+	}
+}
+
+static esp_err_t auranode_nvs_read_cfg(const void *scheme_data,
+				       nvs_sec_cfg_t *cfg)
+{
+	(void)scheme_data;
+
+	if (cfg == NULL)
+		return ESP_ERR_INVALID_ARG;
+
+	derive_nvs_keys_from_mac(cfg->eky, cfg->tky);
+	return ESP_OK;
+}
+
+static esp_err_t auranode_nvs_gen_keys(const void *scheme_data,
+				       nvs_sec_cfg_t *cfg)
+{
+	return auranode_nvs_read_cfg(scheme_data, cfg);
+}
+#endif
+
 esp_err_t nvs_config_init(void)
 {
-#ifdef CONFIG_NVS_ENCRYPTION
-	nvs_sec_cfg_t sec_cfg;
-	esp_err_t err = nvs_flash_read_security_cfg(NULL, &sec_cfg);
+	esp_err_t err;
+
+#ifdef CONFIG_NVS_SEC_KEY_PROTECT_NONE
+	nvs_sec_scheme_t scheme = {
+	    .scheme_id = AURANODE_NVS_SCHEME_ID,
+	    .scheme_data = NULL,
+	    .nvs_flash_key_gen = auranode_nvs_gen_keys,
+	    .nvs_flash_read_cfg = auranode_nvs_read_cfg,
+	};
+
+	err = nvs_flash_register_security_scheme(&scheme);
 	if (err != ESP_OK) {
-		err = nvs_flash_generate_keys(NULL, &sec_cfg);
-		if (err != ESP_OK) {
-			ESP_LOGE(TAG, "NVS key generation failed: %s",
-				 esp_err_to_name(err));
-			return err;
-		}
+		ESP_LOGE(TAG,
+			 "Failed to register custom NVS security scheme: %s",
+			 esp_err_to_name(err));
+		return err;
 	}
-	err = nvs_flash_secure_init(&sec_cfg);
-#else
-	esp_err_t err = nvs_flash_init();
 #endif
+
+	/*
+	 * nvs_flash_init() handles both plain and encrypted NVS automatically
+	 * based on CONFIG_NVS_ENCRYPTION and the configured key-protection
+	 * scheme.
+	 */
+	err = nvs_flash_init();
 
 	if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
 	    err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
 		ESP_ERROR_CHECK(nvs_flash_erase());
-#ifdef CONFIG_NVS_ENCRYPTION
-		err = nvs_flash_secure_init(&sec_cfg);
-#else
 		err = nvs_flash_init();
-#endif
 	}
 
 	if (err != ESP_OK) {

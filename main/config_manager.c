@@ -8,7 +8,6 @@
 #define TAG	      "config_manager"
 #define NVS_NAMESPACE "storage"
 
-static const char s_charset[] = "abcdefghjkmnpqrstuvwxyz23456789";
 static char s_ap_password[AP_PASSWORD_LEN];
 
 bool config_manager_is_ap_password_set(void)
@@ -16,12 +15,30 @@ bool config_manager_is_ap_password_set(void)
 	return s_ap_password[0] != '\0';
 }
 
+/*
+ * Generate an 8-character password: four identical letters (same case) plus
+ * four random digits.  The letter and case are chosen from one 32-bit random
+ * value; each digit gets its own random value.  Examples: AAAA1234, cccc5678.
+ */
 static void random_password(char *out, size_t len)
 {
-	for (size_t i = 0; i < len - 1; i++) {
-		uint32_t r = esp_random();
-		out[i] = s_charset[r % (sizeof(s_charset) - 1)];
+	uint32_t r = esp_random();
+	char letter;
+
+	if (r & 1) {
+		letter = 'A' + (char)((r >> 1) % 26);
+	} else {
+		letter = 'a' + (char)((r >> 1) % 26);
 	}
+
+	out[0] = letter;
+	out[1] = letter;
+	out[2] = letter;
+	out[3] = letter;
+
+	for (size_t i = 4; i < len - 1; i++)
+		out[i] = '0' + (char)(esp_random() % 10);
+
 	out[len - 1] = '\0';
 }
 
@@ -37,6 +54,22 @@ esp_err_t config_manager_load_ap_password(void)
 
 	err = nvs_get_str(handle, "ap_password", s_ap_password, &len);
 	nvs_close(handle);
+
+	/*
+	 * If the stored password is missing, longer than the current buffer, or
+	 * does not match the current rule length, treat it as missing so a new
+	 * password is generated.  This handles firmware updates that change
+	 * AP_PASSWORD_LEN or the password format.
+	 */
+	if (err == ESP_OK && strlen(s_ap_password) != AP_PASSWORD_LEN - 1) {
+		s_ap_password[0] = '\0';
+		return ESP_ERR_NVS_NOT_FOUND;
+	}
+	if (err == ESP_ERR_NVS_INVALID_LENGTH) {
+		s_ap_password[0] = '\0';
+		return ESP_ERR_NVS_NOT_FOUND;
+	}
+
 	return err;
 }
 
