@@ -2650,7 +2650,6 @@ CONFIG_MBEDTLS_PKCS1_V21=y
 #
 # NVS
 #
-# default:
 CONFIG_NVS_ENCRYPTION=y
 # default:
 # CONFIG_NVS_ASSERT_ERROR_CHECK is not set
@@ -2665,9 +2664,7 @@ CONFIG_NVS_ENCRYPTION=y
 #
 # NVS Security Provider
 #
-# default:
 # CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC is not set
-# default:
 CONFIG_NVS_SEC_KEY_PROTECT_NONE=y
 # end of NVS Security Provider
 

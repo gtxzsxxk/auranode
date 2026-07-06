@@ -36,46 +36,41 @@ target_add_binary_data(${COMPONENT_LIB} "${GZIPPED}" BINARY)
 # CA bundle: concatenate all trusted root CA certificates in ./certs/
 # -----------------------------------------------------------------------------
 set(CA_BUNDLE "${CMAKE_BINARY_DIR}/ca_bundle.pem")
+file(GLOB CA_CERTS "${CMAKE_CURRENT_SOURCE_DIR}/../certs/*.pem")
 add_custom_command(
     OUTPUT ${CA_BUNDLE}
     COMMAND ${CMAKE_COMMAND} -E env python3
         "${CMAKE_CURRENT_SOURCE_DIR}/../tools/build_ca_bundle.py"
         --certs-dir "${CMAKE_CURRENT_SOURCE_DIR}/../certs"
         --output ${CA_BUNDLE}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../certs/test_ca.pem
+    DEPENDS ${CA_CERTS}
     COMMENT "Building CA bundle"
 )
 add_custom_target(ca_bundle DEPENDS ${CA_BUNDLE})
 add_dependencies(${COMPONENT_LIB} ca_bundle)
+
 target_add_binary_data(${COMPONENT_LIB} "${CA_BUNDLE}" BINARY)
 
 # -----------------------------------------------------------------------------
-# Device HTTPS certificate: generated at build time and stored in NVS image
+# Device HTTPS certificate: generated at build time and embedded in the app
+# binary. Each production device image is built with its own certificate/key.
+# Use -DDEVICE_HOSTNAME=auranode-XXXX.local to set the certificate CN/SAN.
 # -----------------------------------------------------------------------------
+set(DEVICE_HOSTNAME "auranode-default.local" CACHE STRING
+    "Hostname for the device self-signed certificate")
 set(DEVICE_CERT "${CMAKE_BINARY_DIR}/device_cert.pem")
 set(DEVICE_KEY "${CMAKE_BINARY_DIR}/device_key.pem")
 add_custom_command(
     OUTPUT ${DEVICE_CERT} ${DEVICE_KEY}
     COMMAND ${CMAKE_COMMAND} -E env python3
         "${CMAKE_CURRENT_SOURCE_DIR}/../tools/generate_device_cert.py"
-        --hostname auranode-default.local
+        --hostname ${DEVICE_HOSTNAME}
         --out-cert ${DEVICE_CERT}
         --out-key ${DEVICE_KEY}
-    COMMENT "Generating device certificate"
+    COMMENT "Generating device certificate for ${DEVICE_HOSTNAME}"
 )
 add_custom_target(device_cert DEPENDS ${DEVICE_CERT} ${DEVICE_KEY})
+add_dependencies(${COMPONENT_LIB} device_cert)
 
-set(NVS_CONFIG_BIN "${CMAKE_BINARY_DIR}/nvs_config.bin")
-add_custom_command(
-    OUTPUT ${NVS_CONFIG_BIN}
-    COMMAND ${CMAKE_COMMAND} -E env python3
-        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/build_nvs_with_cert.py"
-        --cert ${DEVICE_CERT}
-        --key ${DEVICE_KEY}
-        --csv ${CMAKE_CURRENT_LIST_DIR}/config/nvs_config.csv
-        --output ${NVS_CONFIG_BIN}
-    DEPENDS ${DEVICE_CERT} ${DEVICE_KEY}
-    COMMENT "Building NVS partition with device certificate"
-)
-add_custom_target(nvs_config_bin DEPENDS ${NVS_CONFIG_BIN})
-add_dependencies(${COMPONENT_LIB} device_cert nvs_config_bin)
+target_add_binary_data(${COMPONENT_LIB} "${DEVICE_CERT}" BINARY)
+target_add_binary_data(${COMPONENT_LIB} "${DEVICE_KEY}" BINARY)

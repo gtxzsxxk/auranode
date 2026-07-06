@@ -103,11 +103,11 @@ The project follows the standard ESP-IDF component layout:
   - `main/mdns_manager.c` / `main/mdns_manager.h` — mDNS responder setup.
   - `main/nvs_config.c` / `main/nvs_config.h` — NVS-backed configuration storage. Provides `auranode_config_t`.
   - `main/config_manager.c` / `main/config_manager.h` — per-device AP password generation and retrieval.
-  - `main/cert_manager.c` / `main/cert_manager.h` — loads the HTTPS device certificate and private key from NVS.
+  - `main/cert_manager.c` / `main/cert_manager.h` — loads the HTTPS device certificate and private key embedded into the app binary at build time.
   - `main/system_commands.c` / `main/system_commands.h` — deferred reboot and factory-reset command queue.
   - `main/web_server.c` / `main/web_server.h` — gzipped single-page HTTPS dashboard (`GET /`), REST API (`/api/*`), session-based login, and rate limiting.
   - `main/uplink_task.c` / `main/uplink_task.h` — MQTT/HTTP telemetry uplink task with exponential-backoff reconnection.
-  - `tools/generate_device_cert.py`, `tools/build_nvs_with_cert.py`, `tools/build_ca_bundle.py` — build-time tooling for the device certificate, NVS partition image, and trusted CA bundle.
+  - `tools/generate_device_cert.py`, `tools/build_ca_bundle.py` — build-time tooling for the device certificate and trusted CA bundle.
   - `tools/release_build.sh` — production release script that enables Secure Boot V2 and Flash Encryption.
 - `sdkconfig` / `sdkconfig.ci` — Kconfig-generated project configuration.
 - `build/` — generated build artifacts, including `compile_commands.json` and `project_description.json`.
@@ -127,12 +127,12 @@ The runtime architecture is a FreeRTOS application started from `app_main()`. Th
 - Target chip: **ESP32-C3** (RISC-V, single-core). Do not assume Xtensa features or dual-core APIs.
 - The build directory is already populated from a previous build. Run `idf.py fullclean` if the target or `sdkconfig` changes substantially.
 - The project name in `CMakeLists.txt` is `auranode`.
-- The web server is HTTPS-only on port 443. There is no HTTP port. The device certificate and private key are generated at build time and stored in NVS; the CA bundle is embedded in the firmware image.
+- The web server is HTTPS-only on port 443. There is no HTTP port. The device certificate and private key are generated at build time and embedded into the app binary; the CA bundle is embedded in the firmware image. Each production device is flashed with its own app binary.
 - `thingsboard` uplink mode has been removed. Supported uplink modes are `none`, `mqtt`, and `http`.
 - AP password = web admin password. A random per-device AP password is generated at first boot and stored in NVS under `ap_password`.
 - NVS encryption is enabled (`CONFIG_NVS_ENCRYPTION=y`). Development builds use `CONFIG_NVS_SEC_KEY_PROTECT_NONE`; release builds enable Flash Encryption and use HMAC-based NVS key protection via `sdkconfig.defaults.release` and `tools/release_build.sh`.
-- Factory reset erases the entire `nvs` partition with `nvs_flash_erase_partition("nvs")`, wiping all configuration including certificates and encryption keys.
-- NVS keys used for persistent config: `uplink_dev_name` (was `device_name` in older firmware), `uplink_intval_s`, `wifi_ssid`, `wifi_pass`, `uplink_mode`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`, `mqtt_topic`, `http_url`, `http_insec`, `ap_password`, `device_cert`, `device_key`. The legacy ThingsBoard keys (`tb_host`, `tb_token`) are no longer used. On load, if `uplink_dev_name` is missing, the firmware migrates the value stored under the legacy key `device_name`.
+- Factory reset erases the entire `nvs` partition with `nvs_flash_erase_partition("nvs")`, wiping all user configuration. The HTTPS certificate and private key are not affected because they are embedded in the app binary.
+- NVS keys used for persistent config: `uplink_dev_name` (was `device_name` in older firmware), `uplink_intval_s`, `wifi_ssid`, `wifi_pass`, `uplink_mode`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`, `mqtt_topic`, `http_url`, `http_insec`, `ap_password`. The legacy ThingsBoard keys (`tb_host`, `tb_token`) are no longer used. On load, if `uplink_dev_name` is missing, the firmware migrates the value stored under the legacy key `device_name`.
 - The external `nixy4/u8g2` component (v0.1.4), `espressif/mdns`, and `espressif/mqtt` are declared in `main/idf_component.yml` and downloaded by the ESP-IDF Component Manager. The `nixy4/u8g2` component is missing `esp_driver_gpio` in its `REQUIRES`; after any operation that re-downloads managed components (`idf.py fullclean`, fresh clone, etc.), apply the local patch with `./tools/apply_u8g2_patch.sh` before building. `esp_driver_gpio` is therefore injected by the patched `nixy4__u8g2` component rather than declared directly in `main/CMakeLists.txt`.
 
 ## Knowledge base maintenance

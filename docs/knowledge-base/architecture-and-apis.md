@@ -281,11 +281,10 @@ ThingsBoard fields (`tb_host`, `tb_token`) have been removed.
 - `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`, `mqtt_topic`
 - `http_url`, `http_insec` — HTTP/HTTPS uplink URL and insecure-skip flag
 - `ap_password` — generated per-device AP/web-admin password
-- `device_cert`, `device_key` — HTTPS certificate and private key
 
 Older firmware stored `uplink_device_name` under the key `device_name`. On load, if `uplink_dev_name` is not present, the firmware falls back to `device_name` and uses that value. New saves always write `uplink_dev_name`. The legacy ThingsBoard keys (`tb_host`, `tb_token`) are no longer used.
 
-NVS encryption is enabled via `CONFIG_NVS_ENCRYPTION=y`. At first boot, if no encryption key configuration exists, `nvs_flash_generate_keys()` creates one. Factory reset erases the entire `nvs` partition with `nvs_flash_erase_partition("nvs")` so all configuration (including keys and certificates) is wiped.
+NVS encryption is enabled via `CONFIG_NVS_ENCRYPTION=y`. At first boot, if no encryption key configuration exists, `nvs_flash_generate_keys()` creates one. Factory reset erases the entire `nvs` partition with `nvs_flash_erase_partition("nvs")` so all user configuration is wiped; the HTTPS certificate and key remain available because they are embedded in the app binary.
 
 ## Device identity and AP password
 
@@ -310,13 +309,21 @@ Build-time tooling generates the device certificate and CA bundle:
 - `tools/generate_device_cert.py` — creates RSA 2048-bit self-signed cert/key.
 - `tools/build_ca_bundle.py` — concatenates `./certs/*.pem` into
   `build/ca_bundle.pem`.
-- `tools/build_nvs_with_cert.py` — builds `build/nvs_config.bin` containing
-  `device_cert` and `device_key`.
 
-`main/cert_manager.c` loads the cert/key from NVS at runtime. `main/web_server.c`
-passes them to `esp_https_server`. The CA bundle is embedded via
-`target_add_binary_data(... BINARY)` and referenced by `uplink_task.c` as
-`_binary_ca_bundle_pem_start` / `_binary_ca_bundle_pem_end`.
+`main/CMakeLists.txt` embeds the device cert/key into the app binary using
+`target_add_binary_data(... BINARY)`, so each production device image carries its
+own HTTPS credentials. `cert_manager.c` reads the cert/key from the embedded
+symbols `_binary_device_cert_pem_start` / `_binary_device_key_pem_start` rather
+than from NVS. This keeps HTTPS working after factory reset, because the
+certificate is part of the firmware image and not stored in the erased NVS
+partition.
+
+The CA bundle is embedded via `target_add_binary_data(... BINARY)` and
+referenced by `uplink_task.c` as `_binary_ca_bundle_pem_start` /
+`_binary_ca_bundle_pem_end`.
+
+Use `-DDEVICE_HOSTNAME=auranode-XXXX.local` when running `idf.py build` to set
+the certificate CN/SAN for a specific device image.
 
 ## Uplink modes
 

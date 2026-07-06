@@ -13,5 +13,3 @@ mqtt_topic,data,string,
 ap_password,data,string,
 http_url,data,string,
 http_insec,data,u8,0
-device_cert,file,string,build/device_cert.pem
-device_key,file,string,build/device_key.pem

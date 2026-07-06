@@ -1,44 +1,52 @@
 #include "cert_manager.h"
 
 #include "esp_log.h"
-#include "nvs.h"
 #include "string.h"
 
-#define TAG	      "cert_manager"
-#define NVS_NAMESPACE "storage"
+#define TAG "cert_manager"
 
 static char s_cert_pem[2048];
 static char s_key_pem[2048];
 
+/* The device certificate and private key are generated at build time and
+ * embedded into the app binary by main/CMakeLists.txt via
+ * target_add_binary_data(... BINARY). They are unique per device image so
+ * that factory reset does not erase the HTTPS credentials.
+ */
+extern const uint8_t
+    device_cert_pem_start[] asm("_binary_device_cert_pem_start");
+extern const uint8_t device_cert_pem_end[] asm("_binary_device_cert_pem_end");
+extern const uint8_t device_key_pem_start[] asm("_binary_device_key_pem_start");
+extern const uint8_t device_key_pem_end[] asm("_binary_device_key_pem_end");
+
+static bool copy_embedded_pem(char *out, size_t out_len, const uint8_t *start,
+			      const uint8_t *end)
+{
+	size_t len = (size_t)(end - start);
+
+	if (len == 0 || len >= out_len) {
+		ESP_LOGE(TAG, "Embedded PEM too large or empty (%zu bytes)",
+			 len);
+		return false;
+	}
+
+	memcpy(out, start, len);
+	out[len] = '\0';
+	return true;
+}
+
 esp_err_t cert_manager_init(void)
 {
-	nvs_handle_t handle;
-	esp_err_t err;
-	size_t len;
-
-	err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
-	if (err != ESP_OK)
-		return err;
-
-	len = sizeof(s_cert_pem);
-	err = nvs_get_str(handle, "device_cert", s_cert_pem, &len);
-	if (err != ESP_OK) {
-		ESP_LOGE(TAG, "Failed to read device_cert: %s",
-			 esp_err_to_name(err));
-		nvs_close(handle);
-		return err;
+	if (!copy_embedded_pem(s_cert_pem, sizeof(s_cert_pem),
+			       device_cert_pem_start, device_cert_pem_end)) {
+		return ESP_FAIL;
 	}
 
-	len = sizeof(s_key_pem);
-	err = nvs_get_str(handle, "device_key", s_key_pem, &len);
-	if (err != ESP_OK) {
-		ESP_LOGE(TAG, "Failed to read device_key: %s",
-			 esp_err_to_name(err));
-		nvs_close(handle);
-		return err;
+	if (!copy_embedded_pem(s_key_pem, sizeof(s_key_pem),
+			       device_key_pem_start, device_key_pem_end)) {
+		return ESP_FAIL;
 	}
 
-	nvs_close(handle);
 	ESP_LOGI(TAG, "Device certificate loaded");
 	return ESP_OK;
 }
