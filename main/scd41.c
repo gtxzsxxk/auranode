@@ -1,6 +1,8 @@
 #include "scd41.h"
 
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define TAG "scd41"
 
@@ -35,8 +37,12 @@ static esp_err_t scd41_read_words(i2c_master_dev_handle_t dev, uint16_t cmd,
 				  uint8_t *data, size_t len)
 {
 	uint8_t cmd_buf[2] = {(uint8_t)(cmd >> 8), (uint8_t)(cmd & 0xFF)};
-	return i2c_master_transmit_receive(dev, cmd_buf, sizeof(cmd_buf), data,
-					   len, 100);
+	esp_err_t err = i2c_master_transmit(dev, cmd_buf, sizeof(cmd_buf), 100);
+	if (err != ESP_OK)
+		return err;
+
+	vTaskDelay(pdMS_TO_TICKS(1));
+	return i2c_master_receive(dev, data, len, 100);
 }
 
 esp_err_t scd41_init(i2c_master_bus_handle_t bus_handle,
