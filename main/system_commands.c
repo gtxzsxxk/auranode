@@ -6,6 +6,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "wifi_manager.h"
 
 #define TAG		"system_commands"
 #define CMD_QUEUE_LEN	4
@@ -15,6 +16,8 @@
 typedef enum {
 	SYS_CMD_REBOOT,
 	SYS_CMD_FACTORY_RESET,
+	SYS_CMD_WIFI_STOP_AP,
+	SYS_CMD_WIFI_STOP_STA,
 } system_command_type_t;
 
 typedef struct {
@@ -56,6 +59,12 @@ static void command_task(void *pvParameters)
 			ESP_LOGI(TAG, "Factory reset requested");
 			factory_reset();
 			break;
+		case SYS_CMD_WIFI_STOP_AP:
+			wifi_manager_stop_ap();
+			break;
+		case SYS_CMD_WIFI_STOP_STA:
+			wifi_manager_stop_sta();
+			break;
 		default:
 			ESP_LOGW(TAG, "Unknown command %d", (int)cmd.type);
 			break;
@@ -95,4 +104,26 @@ void system_commands_factory_reset(void)
 
 	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
 		ESP_LOGE(TAG, "Failed to queue factory reset command");
+}
+
+void system_commands_wifi_stop_ap(void)
+{
+	system_command_t cmd = {
+	    .type = SYS_CMD_WIFI_STOP_AP,
+	    .delay_ms = 0,
+	};
+
+	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
+		ESP_LOGE(TAG, "Failed to queue WiFi stop AP command");
+}
+
+void system_commands_wifi_stop_sta(void)
+{
+	system_command_t cmd = {
+	    .type = SYS_CMD_WIFI_STOP_STA,
+	    .delay_ms = 0,
+	};
+
+	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
+		ESP_LOGE(TAG, "Failed to queue WiFi stop STA command");
 }

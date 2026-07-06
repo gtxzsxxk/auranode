@@ -12,6 +12,7 @@
 #include "mdns_manager.h"
 #include "nvs_config.h"
 #include "string.h"
+#include "system_commands.h"
 
 #define TAG "wifi_manager"
 
@@ -267,7 +268,7 @@ int8_t wifi_manager_get_rssi(void)
 static void ap_stop_timer_callback(void *arg)
 {
 	(void)arg;
-	wifi_manager_stop_ap();
+	system_commands_wifi_stop_ap();
 }
 
 bool wifi_manager_is_sta_connected(void)

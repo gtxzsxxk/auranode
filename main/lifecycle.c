@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
+#include "system_commands.h"
 #include "wifi_manager.h"
 
 #define TAG		       "lifecycle"
@@ -40,8 +41,8 @@ static void phase_timer_callback(void *arg)
 		if (!sta_connected) {
 			ESP_LOGI(TAG, "3-minute timeout, no clients and no "
 				      "STA; stopping AP+STA");
-			wifi_manager_stop_ap();
-			wifi_manager_stop_sta();
+			system_commands_wifi_stop_ap();
+			system_commands_wifi_stop_sta();
 		}
 
 		xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
@@ -95,8 +96,10 @@ void lifecycle_set_ap_client_count(uint8_t count)
 		ESP_LOGI(TAG,
 			 "Boot-config ended with no AP clients; stopping AP");
 		g_phase = PHASE_NORMAL_RUN;
+		xSemaphoreGive(g_phase_mutex);
 		wifi_manager_stop_ap();
 		notify_display();
+		return;
 	}
 
 	xSemaphoreGive(g_phase_mutex);
