@@ -14,7 +14,8 @@ idf_component_register(SRCS "auranode_main.c" "scd41.c" "display.c"
                        PRIV_REQUIRES spi_flash
                        REQUIRES esp_driver_i2c nixy4__u8g2 esp_timer
                                 esp_wifi esp_netif esp_event nvs_flash
-                                mdns efuse esp_http_server esp_https_server mqtt)
+                                mdns efuse esp_http_server esp_https_server
+                                esp_http_client mqtt)
 
 set(WEB_DIR "${CMAKE_CURRENT_LIST_DIR}/web")
 set(GZIPPED "${WEB_DIR}/index.html.gz")
