@@ -80,12 +80,30 @@ void nvs_config_load_default(auranode_config_t *cfg)
 
 esp_err_t nvs_config_init(void)
 {
+#ifdef CONFIG_NVS_ENCRYPTION
+	nvs_sec_cfg_t sec_cfg;
+	esp_err_t err = nvs_flash_read_security_cfg(NULL, &sec_cfg);
+	if (err != ESP_OK) {
+		err = nvs_flash_generate_keys(NULL, &sec_cfg);
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "NVS key generation failed: %s",
+				 esp_err_to_name(err));
+			return err;
+		}
+	}
+	err = nvs_flash_secure_init(&sec_cfg);
+#else
 	esp_err_t err = nvs_flash_init();
+#endif
 
 	if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
 	    err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
 		ESP_ERROR_CHECK(nvs_flash_erase());
+#ifdef CONFIG_NVS_ENCRYPTION
+		err = nvs_flash_secure_init(&sec_cfg);
+#else
 		err = nvs_flash_init();
+#endif
 	}
 
 	if (err != ESP_OK) {

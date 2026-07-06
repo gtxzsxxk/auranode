@@ -1097,6 +1097,25 @@ CONFIG_ESP_EVENT_POST_FROM_IRAM_ISR=y
 # end of Event Loop Library
 
 #
+# ESP HTTP client
+#
+# default:
+CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=y
+# default:
+# CONFIG_ESP_HTTP_CLIENT_ENABLE_BASIC_AUTH is not set
+# default:
+# CONFIG_ESP_HTTP_CLIENT_ENABLE_DIGEST_AUTH is not set
+# default:
+# CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT is not set
+# default:
+# CONFIG_ESP_HTTP_CLIENT_ENABLE_GET_CONTENT_RANGE is not set
+# default:
+CONFIG_ESP_HTTP_CLIENT_EVENT_POST_TIMEOUT=2000
+# default:
+# CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS is not set
+# end of ESP HTTP client
+
+#
 # HTTP Server
 #
 # default:
@@ -2632,7 +2651,7 @@ CONFIG_MBEDTLS_PKCS1_V21=y
 # NVS
 #
 # default:
-# CONFIG_NVS_ENCRYPTION is not set
+CONFIG_NVS_ENCRYPTION=y
 # default:
 # CONFIG_NVS_ASSERT_ERROR_CHECK is not set
 # default:
@@ -2642,6 +2661,15 @@ CONFIG_MBEDTLS_PKCS1_V21=y
 # default:
 # CONFIG_NVS_FLASH_VERIFY_ERASE is not set
 # end of NVS
+
+#
+# NVS Security Provider
+#
+# default:
+# CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC is not set
+# default:
+CONFIG_NVS_SEC_KEY_PROTECT_NONE=y
+# end of NVS Security Provider
 
 #
 # PThreads
