@@ -409,8 +409,6 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
 		return ESP_FAIL;
 
-	ESP_LOGI(TAG, "Config POST body: %s", buf);
-
 	if (!validate_config_lengths(req, buf))
 		return ESP_FAIL;
 
@@ -455,8 +453,6 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
 
 	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
 		return ESP_FAIL;
-
-	ESP_LOGI(TAG, "API config POST body: %s", buf);
 
 	if (nvs_config_load(&cfg) != ESP_OK)
 		nvs_config_load_default(&cfg);
