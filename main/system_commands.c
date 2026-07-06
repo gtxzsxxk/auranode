@@ -27,15 +27,15 @@ typedef struct {
 
 static QueueHandle_t s_cmd_queue;
 
-static void factory_reset(void)
+static bool factory_reset(void)
 {
 	esp_err_t err = nvs_flash_erase_partition("nvs");
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to erase NVS partition: %s",
 			 esp_err_to_name(err));
+		return false;
 	}
-
-	esp_restart();
+	return true;
 }
 
 static void command_task(void *pvParameters)
@@ -57,7 +57,13 @@ static void command_task(void *pvParameters)
 			break;
 		case SYS_CMD_FACTORY_RESET:
 			ESP_LOGI(TAG, "Factory reset requested");
-			factory_reset();
+			if (factory_reset()) {
+				ESP_LOGI(TAG, "NVS erased; rebooting");
+				esp_restart();
+			} else {
+				ESP_LOGE(TAG,
+					 "Factory reset failed; not rebooting");
+			}
 			break;
 		case SYS_CMD_WIFI_STOP_AP:
 			wifi_manager_stop_ap();
