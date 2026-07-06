@@ -881,6 +881,24 @@ static esp_err_t api_logout_post_handler(httpd_req_t *req)
 	return httpd_resp_sendstr(req, "OK");
 }
 
+static esp_err_t register_uri(httpd_handle_t server, const char *uri,
+			      httpd_method_t method,
+			      esp_err_t (*handler)(httpd_req_t *req))
+{
+	httpd_uri_t config = {
+	    .uri = uri,
+	    .method = method,
+	    .handler = handler,
+	    .user_ctx = NULL,
+	};
+	esp_err_t err = httpd_register_uri_handler(server, &config);
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to register %s: %s", uri,
+			 esp_err_to_name(err));
+	}
+	return err;
+}
+
 esp_err_t web_server_start(void)
 {
 	httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
@@ -901,93 +919,44 @@ esp_err_t web_server_start(void)
 		return ESP_FAIL;
 	}
 
-	httpd_uri_t root_uri = {
-	    .uri = "/",
-	    .method = HTTP_GET,
-	    .handler = root_get_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &root_uri);
+	esp_err_t reg_err = ESP_OK;
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/", HTTP_GET, root_get_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/config", HTTP_POST,
+				       config_post_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/data", HTTP_GET,
+				       data_get_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/network", HTTP_GET,
+				       network_get_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/config", HTTP_GET,
+				       config_get_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/config", HTTP_POST,
+				       api_config_post_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/scan", HTTP_GET,
+				       scan_get_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/reset", HTTP_POST,
+				       reset_post_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/reboot", HTTP_POST,
+				       reboot_post_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/login", HTTP_POST,
+				       api_login_post_handler);
+	if (reg_err == ESP_OK)
+		reg_err = register_uri(server, "/api/logout", HTTP_POST,
+				       api_logout_post_handler);
 
-	httpd_uri_t config_uri = {
-	    .uri = "/config",
-	    .method = HTTP_POST,
-	    .handler = config_post_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &config_uri);
-
-	httpd_uri_t api_data_uri = {
-	    .uri = "/api/data",
-	    .method = HTTP_GET,
-	    .handler = data_get_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &api_data_uri);
-
-	httpd_uri_t api_network_uri = {
-	    .uri = "/api/network",
-	    .method = HTTP_GET,
-	    .handler = network_get_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &api_network_uri);
-
-	httpd_uri_t api_config_uri = {
-	    .uri = "/api/config",
-	    .method = HTTP_GET,
-	    .handler = config_get_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &api_config_uri);
-
-	httpd_uri_t api_config_post_uri = {
-	    .uri = "/api/config",
-	    .method = HTTP_POST,
-	    .handler = api_config_post_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &api_config_post_uri);
-
-	httpd_uri_t scan_uri = {
-	    .uri = "/api/scan",
-	    .method = HTTP_GET,
-	    .handler = scan_get_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &scan_uri);
-
-	httpd_uri_t reset_uri = {
-	    .uri = "/api/reset",
-	    .method = HTTP_POST,
-	    .handler = reset_post_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &reset_uri);
-
-	httpd_uri_t reboot_uri = {
-	    .uri = "/api/reboot",
-	    .method = HTTP_POST,
-	    .handler = reboot_post_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &reboot_uri);
-
-	httpd_uri_t login_uri = {
-	    .uri = "/api/login",
-	    .method = HTTP_POST,
-	    .handler = api_login_post_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &login_uri);
-
-	httpd_uri_t logout_uri = {
-	    .uri = "/api/logout",
-	    .method = HTTP_POST,
-	    .handler = api_logout_post_handler,
-	    .user_ctx = NULL,
-	};
-	httpd_register_uri_handler(server, &logout_uri);
+	if (reg_err != ESP_OK) {
+		httpd_ssl_stop(server);
+		return ESP_FAIL;
+	}
 
 	ESP_LOGI(TAG, "HTTPS server started on port %d", config.port_secure);
 	return ESP_OK;
