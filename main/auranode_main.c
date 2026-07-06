@@ -176,6 +176,14 @@ void app_main(void)
 		return;
 	}
 
+	err = cert_manager_init();
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to init cert manager: %s",
+			 esp_err_to_name(err));
+		i2c_del_master_bus(bus_handle);
+		return;
+	}
+
 	err = wifi_manager_init();
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init WiFi manager: %s",
