@@ -577,7 +577,14 @@ void uplink_task_start(const auranode_config_t *cfg)
 	if (cfg == NULL)
 		return;
 
-	if (!load_ca_bundle()) {
+	bool needs_ca_bundle = false;
+	if (strcmp(cfg->uplink_mode, "mqtt") == 0 && cfg->mqtt_port == 8883)
+		needs_ca_bundle = true;
+	else if (strcmp(cfg->uplink_mode, "http") == 0 && !cfg->http_insecure &&
+		 strncmp(cfg->http_url, "https://", 8) == 0)
+		needs_ca_bundle = true;
+
+	if (needs_ca_bundle && !load_ca_bundle()) {
 		ESP_LOGE(TAG, "Failed to load CA bundle, uplink disabled");
 		return;
 	}
