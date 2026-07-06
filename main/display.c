@@ -29,8 +29,6 @@ static uint8_t i2c_buffer[U8G2_I2C_MAX_BUFFER];
 static uint16_t i2c_buffer_len;
 
 /* Shared state defined here. */
-sensor_data_t g_sensor_data;
-SemaphoreHandle_t g_sensor_data_mutex;
 TaskHandle_t g_display_task_handle;
 volatile bool g_sensor_fault;
 
@@ -209,15 +207,6 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	u8g2_SendBuffer(&u8g2);
 	sh1106_clear_extra_columns();
 
-	g_sensor_data_mutex = xSemaphoreCreateMutex();
-	if (g_sensor_data_mutex == NULL) {
-		ESP_LOGE(TAG, "Failed to create sensor data mutex");
-		i2c_master_bus_rm_device(oled_dev_handle);
-		oled_dev_handle = NULL;
-		return ESP_ERR_NO_MEM;
-	}
-
-	memset(&g_sensor_data, 0, sizeof(g_sensor_data));
 	g_display_task_handle = NULL;
 	g_sensor_fault = false;
 

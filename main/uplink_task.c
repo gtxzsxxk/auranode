@@ -1,6 +1,5 @@
 #include "uplink_task.h"
 
-#include "display.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -9,6 +8,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mqtt_client.h"
+#include "sensor_state.h"
 #include "string.h"
 #include "wifi_manager.h"
 

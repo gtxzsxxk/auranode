@@ -10,6 +10,7 @@
 #include "nvs_config.h"
 #include "scd41.h"
 #include "sdkconfig.h"
+#include "sensor_state.h"
 #include "system_commands.h"
 #include "uplink_task.h"
 #include "web_server.h"
@@ -126,6 +127,7 @@ void app_main(void)
 	lifecycle_init();
 
 	ESP_ERROR_CHECK(nvs_config_init());
+	sensor_state_init();
 	system_commands_init();
 
 	{
