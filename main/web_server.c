@@ -467,7 +467,7 @@ static esp_err_t read_post_body(httpd_req_t *req, char *buf, size_t buf_size)
 
 static void update_config_from_body(auranode_config_t *cfg, const char *body)
 {
-	char tmp[128];
+	char tmp[URL_LEN] = {0};
 
 	if (parse_form_field(body, "uplink_device_name", tmp, sizeof(tmp)))
 		strlcpy(cfg->uplink_device_name, tmp,
@@ -476,17 +476,14 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 	if (parse_form_field(body, "wifi_ssid", tmp, sizeof(tmp)))
 		strlcpy(cfg->wifi_ssid, tmp, sizeof(cfg->wifi_ssid));
 
-	if (strstr(body, "wifi_pass=") != NULL) {
-		parse_form_field(body, "wifi_pass", tmp, sizeof(tmp));
+	if (parse_form_field(body, "wifi_pass", tmp, sizeof(tmp)))
 		strlcpy(cfg->wifi_pass, tmp, sizeof(cfg->wifi_pass));
-	}
 
 	if (parse_form_field(body, "uplink_mode", tmp, sizeof(tmp)))
 		strlcpy(cfg->uplink_mode, tmp, sizeof(cfg->uplink_mode));
 
 	if (parse_form_field(body, "uplink_interval_s", tmp, sizeof(tmp))) {
 		unsigned long val = strtoul(tmp, NULL, 10);
-
 		if (val > 0 && val <= 3600)
 			cfg->uplink_interval_s = (uint16_t)val;
 	}
@@ -496,7 +493,6 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 
 	if (parse_form_field(body, "mqtt_port", tmp, sizeof(tmp))) {
 		unsigned long val = strtoul(tmp, NULL, 10);
-
 		if (val > 0 && val <= 65535)
 			cfg->mqtt_port = (uint16_t)val;
 	}
@@ -514,11 +510,9 @@ static void update_config_from_body(auranode_config_t *cfg, const char *body)
 	if (parse_form_field(body, "http_url", tmp, sizeof(tmp)))
 		strlcpy(cfg->http_url, tmp, sizeof(cfg->http_url));
 
-	if (strstr(body, "http_insecure=") != NULL) {
-		cfg->http_insecure = true;
-	} else if (strstr(body, "http_insecure") != NULL) {
-		cfg->http_insecure = false;
-	}
+	bool insecure;
+	if (parse_bool_field(body, "http_insecure", &insecure))
+		cfg->http_insecure = insecure;
 }
 
 static esp_err_t config_post_handler(httpd_req_t *req)
@@ -830,11 +824,18 @@ static esp_err_t api_login_post_handler(httpd_req_t *req)
 		return rate_limit_response(req);
 
 	char buf[POST_BUF_SIZE + 1];
-	char password[AP_PASSWORD_LEN];
 
 	if (read_post_body(req, buf, sizeof(buf)) != ESP_OK)
 		return ESP_FAIL;
 
+	size_t pw_len;
+	if (!field_value_len(buf, "password", &pw_len) ||
+	    pw_len != AP_PASSWORD_LEN - 1) {
+		return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED,
+					   "Invalid password");
+	}
+
+	char password[AP_PASSWORD_LEN];
 	if (!parse_form_field(buf, "password", password, sizeof(password)))
 		return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
 					   "Missing password");
