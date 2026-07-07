@@ -38,11 +38,6 @@ static bool factory_reset(void)
 	return true;
 }
 
-bool system_commands_factory_reset_sync(void)
-{
-	return factory_reset();
-}
-
 static void command_task(void *pvParameters)
 {
 	(void)pvParameters;
@@ -62,7 +57,7 @@ static void command_task(void *pvParameters)
 			break;
 		case SYS_CMD_FACTORY_RESET:
 			ESP_LOGI(TAG, "Factory reset requested");
-			if (system_commands_factory_reset_sync()) {
+			if (factory_reset()) {
 				ESP_LOGI(TAG, "NVS erased; rebooting");
 				esp_restart();
 			} else {
