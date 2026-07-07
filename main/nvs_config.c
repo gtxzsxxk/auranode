@@ -20,7 +20,8 @@ static esp_err_t load_str(nvs_handle_t handle, const char *key, char *out,
 		return ESP_OK;
 
 	if (err == ESP_ERR_NVS_NOT_FOUND) {
-		strlcpy(out, fallback, len);
+		if (out != fallback)
+			strlcpy(out, fallback, len);
 		return ESP_OK;
 	}
 
@@ -180,6 +181,13 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 		return err;
 	}
 
+	/*
+	 * Start with an empty uplink device name so missing keys are
+	 * detectable. nvs_config_load_default() pre-fills a default, but we
+	 * want to try the new key, then the legacy key, before falling back.
+	 */
+	cfg->uplink_device_name[0] = '\0';
+
 	err =
 	    load_str(handle, "uplink_dev_name", cfg->uplink_device_name,
 		     sizeof(cfg->uplink_device_name), cfg->uplink_device_name);
@@ -197,6 +205,19 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 			       cfg->uplink_device_name);
 		if (err != ESP_OK)
 			goto out;
+
+		if (cfg->uplink_device_name[0] != '\0') {
+			ESP_LOGW(TAG,
+				 "Migrating device_name to uplink_dev_name");
+			nvs_set_str(handle, "uplink_dev_name",
+				    cfg->uplink_device_name);
+			nvs_commit(handle);
+		}
+	}
+
+	if (cfg->uplink_device_name[0] == '\0') {
+		nvs_config_build_device_name(cfg->uplink_device_name,
+					     sizeof(cfg->uplink_device_name));
 	}
 
 	err = load_str(handle, "wifi_ssid", cfg->wifi_ssid,
