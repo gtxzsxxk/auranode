@@ -13,9 +13,9 @@ u8g2_uint_t u8g2_GetStrWidth(u8g2_t *u8g2, const char *s)
 
 static void test_zero_max_bytes(void)
 {
-	char dummy = 0xAA;
-	string_utf8_truncate_bytes(&dummy, "hello", 0);
-	assert((unsigned char)dummy == 0xAA);
+	char buf[1] = { 0xAA };
+	string_utf8_truncate_bytes(buf, "hello", 0);
+	assert(buf[0] == '\0');
 }
 
 static void test_empty_source(void)

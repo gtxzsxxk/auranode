@@ -290,6 +290,8 @@ static bool parse_bool_field(const char *body, const char *key, bool *out)
 {
 	form_field_t field;
 	char buf[16];
+	const char *p;
+	size_t len;
 
 	if (out == NULL)
 		return false;
@@ -300,14 +302,35 @@ static bool parse_bool_field(const char *body, const char *key, bool *out)
 	if (!form_field_decode(&field, buf, sizeof(buf)))
 		return false;
 
-	if (strcasecmp(buf, "on") == 0 || strcasecmp(buf, "true") == 0 ||
-	    strcmp(buf, "1") == 0) {
+	p = buf;
+	while (isspace((unsigned char)*p))
+		p++;
+	len = strlen(p);
+	while (len > 0 && isspace((unsigned char)p[len - 1]))
+		len--;
+
+	if (len == 2 && strncasecmp(p, "on", len) == 0) {
+		*out = true;
+		return true;
+	}
+	if (len == 4 && strncasecmp(p, "true", len) == 0) {
+		*out = true;
+		return true;
+	}
+	if (len == 1 && p[0] == '1') {
 		*out = true;
 		return true;
 	}
 
-	if (strcasecmp(buf, "off") == 0 || strcasecmp(buf, "false") == 0 ||
-	    strcmp(buf, "0") == 0) {
+	if (len == 3 && strncasecmp(p, "off", len) == 0) {
+		*out = false;
+		return true;
+	}
+	if (len == 5 && strncasecmp(p, "false", len) == 0) {
+		*out = false;
+		return true;
+	}
+	if (len == 1 && p[0] == '0') {
 		*out = false;
 		return true;
 	}
@@ -542,7 +565,10 @@ static esp_err_t api_config_post_handler(httpd_req_t *req)
 	if (!validate_config_lengths(req, buf))
 		return ESP_FAIL;
 
-	if (strstr(buf, "wifi_ssid=") != NULL && cfg.wifi_ssid[0] == '\0') {
+	form_field_t ssid_field;
+	bool ssid_present =
+	    form_field_find(buf, "wifi_ssid", &ssid_field) && ssid_field.found;
+	if (ssid_present && cfg.wifi_ssid[0] == '\0') {
 		httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
 				    "SSID cannot be empty");
 		return ESP_FAIL;

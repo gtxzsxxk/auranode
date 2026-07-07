@@ -27,6 +27,8 @@
 #define READER_STACK_SIZE 4096
 #define READER_PRIORITY	  5
 
+static TaskHandle_t s_reader_task_handle;
+
 static void scd41_reader_task(void *pvParameters)
 {
 	i2c_master_dev_handle_t scd41_dev =
@@ -50,6 +52,7 @@ static void scd41_reader_task(void *pvParameters)
 		ESP_LOGE(TAG, "Failed to start periodic measurement: %s",
 			 esp_err_to_name(err));
 		sensor_state_set_fault(true);
+		s_reader_task_handle = NULL;
 		vTaskDelete(NULL);
 	}
 
@@ -226,7 +229,7 @@ void app_main(void)
 
 	BaseType_t task_created =
 	    xTaskCreate(scd41_reader_task, "scd41_reader", READER_STACK_SIZE,
-			scd41_dev, READER_PRIORITY, NULL);
+			scd41_dev, READER_PRIORITY, &s_reader_task_handle);
 	if (task_created != pdPASS) {
 		ESP_LOGE(TAG, "Failed to create reader task");
 		goto fail_reader;
@@ -254,6 +257,10 @@ void app_main(void)
 
 fail_uplink:
 	/* uplink_task_start cleans up its own resources on failure. */
+	if (s_reader_task_handle != NULL) {
+		vTaskDelete(s_reader_task_handle);
+		s_reader_task_handle = NULL;
+	}
 fail_reader:
 	if (g_display_task_handle != NULL) {
 		vTaskDelete(g_display_task_handle);

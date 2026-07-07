@@ -4,13 +4,26 @@
 
 void string_utf8_safe_copy(char *out, const char *in, size_t dest_size)
 {
-	string_utf8_truncate_bytes(out, in, dest_size > 0 ? dest_size - 1 : 0);
+	if (out == NULL || in == NULL || dest_size == 0)
+		return;
+
+	if (dest_size == 1) {
+		out[0] = '\0';
+		return;
+	}
+
+	string_utf8_truncate_bytes(out, in, dest_size - 1);
 }
 
 void string_utf8_truncate_bytes(char *out, const char *in, size_t max_bytes)
 {
-	if (out == NULL || in == NULL || max_bytes == 0)
+	if (out == NULL || in == NULL)
 		return;
+
+	if (max_bytes == 0) {
+		out[0] = '\0';
+		return;
+	}
 
 	out[0] = '\0';
 

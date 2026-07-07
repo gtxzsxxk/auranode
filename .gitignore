@@ -37,6 +37,7 @@ tests/host/test_*
 
 # Superpowers specs/plans (local working docs)
 docs/superpowers/
+.superpowers/
 
 # Generated build-time config
 main/config/generated_config.h
