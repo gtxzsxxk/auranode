@@ -19,10 +19,11 @@
 #include "time_utils.h"
 #include "wifi_manager.h"
 
-#define TAG	      "web_server"
-#define POST_BUF_SIZE 2048
-#define MAX_SESSIONS  4
-#define SESSION_LEN   32
+#define TAG		   "web_server"
+#define POST_BUF_SIZE	   2048
+#define MAX_SESSIONS	   4
+#define SESSION_LEN	   32
+#define SESSION_TIMEOUT_MS (30 * 60 * 1000ULL)
 
 typedef struct {
 	char sid[SESSION_LEN + 1];
@@ -62,8 +63,16 @@ static bool validate_session(const char *sid)
 	if (sid == NULL || sid[0] == '\0')
 		return false;
 	for (int i = 0; i < MAX_SESSIONS; i++) {
-		if (s_sessions[i].active && strcmp(s_sessions[i].sid, sid) == 0)
+		if (s_sessions[i].active &&
+		    strcmp(s_sessions[i].sid, sid) == 0) {
+			uint32_t now_ms = (uint32_t)time_ms();
+			if ((uint32_t)(now_ms - s_sessions[i].created_ms) >
+			    SESSION_TIMEOUT_MS) {
+				s_sessions[i].active = false;
+				return false;
+			}
 			return true;
+		}
 	}
 	return false;
 }
@@ -110,7 +119,7 @@ static void set_session_cookie(httpd_req_t *req, const char *sid)
 typedef struct {
 	uint32_t ip_addr;
 	uint32_t window_start_ms;
-	uint8_t count;
+	uint32_t count;
 	bool used;
 } rate_limit_entry_t;
 
