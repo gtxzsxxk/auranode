@@ -341,6 +341,7 @@ void wifi_manager_stop_ap(void)
 			return;
 		}
 		clear_ap_state();
+		clear_sta_state();
 
 		err = esp_wifi_set_mode(WIFI_MODE_STA);
 		if (err != ESP_OK) {
