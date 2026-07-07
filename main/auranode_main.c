@@ -3,6 +3,7 @@
 #include "display.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lifecycle.h"
@@ -127,8 +128,14 @@ void app_main(void)
 	lifecycle_init();
 
 	ESP_ERROR_CHECK(nvs_config_init());
-	sensor_state_init();
-	system_commands_init();
+	if (sensor_state_init() != ESP_OK) {
+		ESP_LOGE(TAG, "Sensor state init failed");
+		goto fail_sensor;
+	}
+	if (system_commands_init() != ESP_OK) {
+		ESP_LOGE(TAG, "System commands init failed");
+		goto fail_system;
+	}
 
 	{
 		esp_err_t ap_err = config_manager_load_ap_password();
@@ -159,12 +166,12 @@ void app_main(void)
 		},
 	};
 
-	i2c_master_bus_handle_t bus_handle;
+	i2c_master_bus_handle_t bus_handle = NULL;
 	esp_err_t err = i2c_new_master_bus(&i2c_mst_config, &bus_handle);
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to create I2C bus: %s",
 			 esp_err_to_name(err));
-		return;
+		goto fail_i2c;
 	}
 
 	i2c_master_dev_handle_t scd41_dev;
@@ -172,40 +179,35 @@ void app_main(void)
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to add SCD41 device: %s",
 			 esp_err_to_name(err));
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_scd41;
 	}
 
 	err = display_init(bus_handle);
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init display: %s",
 			 esp_err_to_name(err));
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_display_init;
 	}
 
 	err = cert_manager_init();
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init cert manager: %s",
 			 esp_err_to_name(err));
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_cert;
 	}
 
 	err = wifi_manager_init();
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to init WiFi manager: %s",
 			 esp_err_to_name(err));
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_wifi;
 	}
 
 	err = web_server_start();
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to start web server: %s",
 			 esp_err_to_name(err));
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_web;
 	}
 
 	{
@@ -226,8 +228,7 @@ void app_main(void)
 			DISPLAY_TASK_PRIORITY, &g_display_task_handle);
 	if (display_task_created != pdPASS) {
 		ESP_LOGE(TAG, "Failed to create display task");
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_display_task;
 	}
 
 	BaseType_t task_created =
@@ -235,11 +236,36 @@ void app_main(void)
 			scd41_dev, READER_PRIORITY, NULL);
 	if (task_created != pdPASS) {
 		ESP_LOGE(TAG, "Failed to create reader task");
-		if (g_display_task_handle != NULL) {
-			vTaskDelete(g_display_task_handle);
-			g_display_task_handle = NULL;
-		}
-		i2c_del_master_bus(bus_handle);
-		return;
+		goto fail_reader;
 	}
+
+	return;
+
+fail_reader:
+	if (g_display_task_handle != NULL) {
+		vTaskDelete(g_display_task_handle);
+		g_display_task_handle = NULL;
+	}
+fail_display_task:
+	/* uplink_task_start has no public stop API */
+	web_server_stop();
+fail_web:
+	esp_wifi_stop();
+	esp_wifi_deinit();
+fail_wifi:
+	/* cert_manager loads const data; nothing to free */
+fail_cert:
+	/* display_init has no deinit; I2C device is released with bus */
+fail_display_init:
+	/* scd41_init has no deinit; I2C device is released with bus */
+fail_scd41:
+	if (bus_handle != NULL)
+		i2c_del_master_bus(bus_handle);
+fail_i2c:
+	/* system_commands queue/task; nothing to free */
+fail_system:
+	/* sensor_state mutex and data; nothing to free */
+fail_sensor:
+	/* nvs_config no dynamic resources */
+	return;
 }

@@ -31,6 +31,7 @@ typedef struct {
 } session_t;
 
 static session_t s_sessions[MAX_SESSIONS];
+static httpd_handle_t s_server;
 
 static void generate_session_id(char *out, size_t len)
 {
@@ -919,6 +920,8 @@ esp_err_t web_server_start(void)
 		return ESP_FAIL;
 	}
 
+	s_server = server;
+
 	esp_err_t reg_err = ESP_OK;
 	if (reg_err == ESP_OK)
 		reg_err = register_uri(server, "/", HTTP_GET, root_get_handler);
@@ -955,9 +958,18 @@ esp_err_t web_server_start(void)
 
 	if (reg_err != ESP_OK) {
 		httpd_ssl_stop(server);
+		s_server = NULL;
 		return ESP_FAIL;
 	}
 
 	ESP_LOGI(TAG, "HTTPS server started on port %d", config.port_secure);
 	return ESP_OK;
+}
+
+void web_server_stop(void)
+{
+	if (s_server != NULL) {
+		httpd_ssl_stop(s_server);
+		s_server = NULL;
+	}
 }

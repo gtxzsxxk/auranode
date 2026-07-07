@@ -78,16 +78,25 @@ static void command_task(void *pvParameters)
 	}
 }
 
-void system_commands_init(void)
+esp_err_t system_commands_init(void)
 {
 	s_cmd_queue = xQueueCreate(CMD_QUEUE_LEN, sizeof(system_command_t));
-	configASSERT(s_cmd_queue != NULL);
+	if (s_cmd_queue == NULL) {
+		ESP_LOGE(TAG, "Failed to create command queue");
+		return ESP_ERR_NO_MEM;
+	}
 
 	BaseType_t created =
 	    xTaskCreate(command_task, "sys_cmd", TASK_STACK_SIZE, NULL,
 			TASK_PRIORITY, NULL);
-	(void)created;
-	configASSERT(created == pdPASS);
+	if (created != pdPASS) {
+		ESP_LOGE(TAG, "Failed to create command task");
+		vQueueDelete(s_cmd_queue);
+		s_cmd_queue = NULL;
+		return ESP_ERR_NO_MEM;
+	}
+
+	return ESP_OK;
 }
 
 void system_commands_reboot_delay_ms(uint32_t delay_ms)
