@@ -285,6 +285,23 @@ bool wifi_manager_is_sta_connected(void)
 	return connected;
 }
 
+static void clear_ap_state(void)
+{
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	g_network_state.ap_active = false;
+	g_network_state.ap_client_count = 0;
+	xSemaphoreGive(g_network_state_mutex);
+}
+
+static void clear_sta_state(void)
+{
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	g_network_state.sta_connected = false;
+	g_network_state.sta_ip[0] = '\0';
+	g_network_state.rssi = 0;
+	xSemaphoreGive(g_network_state_mutex);
+}
+
 void wifi_manager_stop_ap(void)
 {
 	bool had_ap;
@@ -311,6 +328,7 @@ void wifi_manager_stop_ap(void)
 				 esp_err_to_name(err));
 			return;
 		}
+		clear_ap_state();
 	} else if (mode == WIFI_MODE_APSTA) {
 		err = esp_wifi_stop();
 		if (err != ESP_OK) {
@@ -319,6 +337,8 @@ void wifi_manager_stop_ap(void)
 				 esp_err_to_name(err));
 			return;
 		}
+		clear_ap_state();
+
 		err = esp_wifi_set_mode(WIFI_MODE_STA);
 		if (err != ESP_OK) {
 			ESP_LOGE(TAG, "Failed to set STA mode: %s",
@@ -342,11 +362,6 @@ void wifi_manager_stop_ap(void)
 			}
 		}
 	}
-
-	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
-	g_network_state.ap_active = false;
-	g_network_state.ap_client_count = 0;
-	xSemaphoreGive(g_network_state_mutex);
 }
 
 void wifi_manager_stop_sta(void)
@@ -376,6 +391,7 @@ void wifi_manager_stop_sta(void)
 				 esp_err_to_name(err));
 			return;
 		}
+		clear_sta_state();
 	} else if (mode == WIFI_MODE_APSTA) {
 		err = esp_wifi_stop();
 		if (err != ESP_OK) {
@@ -384,6 +400,9 @@ void wifi_manager_stop_sta(void)
 				 esp_err_to_name(err));
 			return;
 		}
+		clear_sta_state();
+		clear_ap_state();
+
 		err = esp_wifi_set_mode(WIFI_MODE_AP);
 		if (err != ESP_OK) {
 			ESP_LOGE(TAG, "Failed to set AP mode: %s",
@@ -397,10 +416,4 @@ void wifi_manager_stop_sta(void)
 			return;
 		}
 	}
-
-	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
-	g_network_state.sta_connected = false;
-	g_network_state.sta_ip[0] = '\0';
-	g_network_state.rssi = 0;
-	xSemaphoreGive(g_network_state_mutex);
 }
