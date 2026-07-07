@@ -101,6 +101,29 @@ No GPIO reset or power-control lines are currently used for the OLED or the sens
 - Built-in tasks: idle, `Tmr Svc`, `main`, `esp_timer`.
 - `esp_timer` task runs at priority 22 by default; `main` at priority 1.
 
+## sensor_state
+
+`main/sensor_state.c` / `main/sensor_state.h` owns the shared sensor data and the sensor fault flag:
+
+```c
+esp_err_t sensor_state_init(void);
+void sensor_state_set_fault(bool fault);
+bool sensor_state_is_fault(void);
+```
+
+- `g_sensor_data` and `g_sensor_data_mutex` are declared here.
+- The fault flag is read by `display_pages.c` to decide whether to render the Sensor Error page, and set/cleared by the SCD41 reader task.
+
+## time_utils
+
+`main/time_utils.h` provides a millisecond-resolution monotonic timestamp:
+
+```c
+int64_t time_ms(void);
+```
+
+Use it for session timeouts, rate-limit windows, and uplink "last success" tracking instead of relying on wall-clock time.
+
 ## ESP timer (optional)
 
 Include `esp_timer.h`.
@@ -138,10 +161,11 @@ When implementing drivers, update `main/CMakeLists.txt`:
 
 ```cmake
 idf_component_register(SRCS "auranode_main.c" "scd41.c" "display.c"
-                           "display_pages.c" "lifecycle.c" "wifi_manager.c"
-                           "mdns_manager.c" "nvs_config.c" "system_commands.c"
-                           "web_server.c" "uplink_task.c" "string_utils.c"
-                           "cert_manager.c" "config_manager.c"
+                           "display_pages.c" "sensor_state.c" "lifecycle.c"
+                           "wifi_manager.c" "mdns_manager.c" "nvs_config.c"
+                           "system_commands.c" "web_server.c" "form_field.c"
+                           "uplink_task.c" "string_utils.c" "cert_manager.c"
+                           "config_manager.c"
                        PRIV_REQUIRES spi_flash
                        REQUIRES esp_driver_i2c nixy4__u8g2 esp_timer
                                 esp_wifi esp_netif esp_event nvs_flash
@@ -216,7 +240,10 @@ The phase is exposed to `display.c` via a task notification so the OLED can swit
 When the boot-config timeout expires or the last AP client disconnects after the
 timeout, the lifecycle code queues the AP stop request through
 `system_commands_wifi_stop_ap()` instead of calling `wifi_manager_stop_ap()`
-directly. This keeps the Wi-Fi mode switch out of the event/timer context.
+directly. This keeps the Wi-Fi mode switch out of the event/timer context. The
+phase is switched to `PHASE_NORMAL_RUN` only after the command is successfully
+queued; if the queue is full, the phase remains `PHASE_BOOT_CONFIG` and the error
+is logged.
 
 ## system_commands queue
 
@@ -225,18 +252,20 @@ flash, or radio operations:
 
 - `system_commands_reboot_delay_ms(uint32_t delay_ms)`
 - `system_commands_factory_reset()`
-- `system_commands_wifi_stop_ap()`
-- `system_commands_wifi_stop_sta()`
+- `system_commands_wifi_stop_ap()` — returns `bool`; queue failure is reported to the caller.
+- `system_commands_wifi_stop_sta()` — returns `bool`; queue failure is reported to the caller.
 
-The `command_task` runs at priority 2 and executes these operations serially.
-Factory reset always runs inside `command_task`; it is never executed
-synchronously from the HTTP server task or any other caller.
+The `command_task` runs at priority 2 with a 4096-byte stack (Wi-Fi API calls
+need more headroom than a simple reboot/reset) and executes these operations
+serially. All four public queue functions delegate to an internal
+`queue_command()` helper. Factory reset always runs inside `command_task`; it is
+never executed synchronously from the HTTP server task or any other caller.
 
 ## Wi-Fi manager stop APIs
 
 `main/wifi_manager.c` exposes two stop functions in addition to `wifi_manager_init()`:
 
-- `wifi_manager_stop_ap()` — disables the AP. If the current mode is `APSTA`, it transitions to `STA` and reconnects.
+- `wifi_manager_stop_ap()` — disables the AP. If the current mode is `APSTA`, it transitions to `STA` and reconnects. After stopping the interface it clears both AP and STA state so a subsequent `STA` mode switch failure does not leave stale STA data in `g_network_state`.
 - `wifi_manager_stop_sta()` — disables the STA. If the current mode is `APSTA`, it transitions to `AP`.
 
 These are used by `lifecycle.c` to tear down the bootstrap interfaces when boot-config ends.
@@ -254,9 +283,11 @@ These are used by `lifecycle.c` to tear down the bootstrap interfaces when boot-
 
 The web server (`main/web_server.c`) is HTTPS-only on port 443. It uses an
 ESP-IDF `esp_https_server` with a device-specific RSA self-signed certificate and
-private key loaded from NVS by `cert_manager`. There is no HTTP port.
+private key loaded from the app binary by `cert_manager`. There is no HTTP port.
 
-Authentication is session-based:
+Authentication is session-based. The session table is protected by a dedicated
+mutex; `create_session()`, `validate_session()`, and `api_logout_post_handler()`
+take the mutex around table reads/writes.
 
 - `GET /` serves the gzipped single-page setup dashboard and is public, so the
   user can load the login UI on the first visit.
@@ -271,6 +302,21 @@ excess requests receive HTTP 429.
 
 Sensitive fields (`mqtt_pass`, `wifi_pass`) are never returned by
 `GET /api/config`, and POST bodies are not logged.
+
+### Form-field parsing
+
+URL-encoded form fields are parsed by `main/form_field.c`:
+
+- `form_field_find(body, key, &field)` — locates the first occurrence of `key`.
+- `form_field_decode(&field, out, out_len)` — decodes the value (`+` to space,
+  `%XX` hex sequences) into `out`.
+- `form_field_len(&field, &len)` — returns the decoded length without allocating
+  a buffer.
+
+The web server uses these helpers for login, config, and boolean fields. The
+`http_insecure` checkbox is accompanied by a hidden field `value="off"`; when the
+checkbox is unchecked, the hidden field submits `off`, which `parse_bool_field()`
+treats as `false` so the setting can be disabled on save.
 
 ### Field-length validation
 
@@ -303,7 +349,7 @@ ThingsBoard fields (`tb_host`, `tb_token`) have been removed.
 - `http_url`, `http_insec` — HTTP/HTTPS uplink URL and insecure-skip flag
 - `ap_password` — generated per-device AP/web-admin password
 
-Older firmware stored `uplink_device_name` under the key `device_name`. On load, if `uplink_dev_name` is not present, the firmware falls back to `device_name` and uses that value. New saves always write `uplink_dev_name`. The legacy ThingsBoard keys (`tb_host`, `tb_token`) are no longer used.
+Older firmware stored `uplink_device_name` under the key `device_name`. On load, if `uplink_dev_name` is not present, the firmware opens a writable NVS handle, copies the value stored under the legacy key `device_name` to `uplink_dev_name`, commits the write, and propagates any error. This ensures the migration happens once and is not silently retried on every boot. New saves always write `uplink_dev_name`. The legacy ThingsBoard keys (`tb_host`, `tb_token`) are no longer used.
 
 NVS encryption is enabled via `CONFIG_NVS_ENCRYPTION=y`. At first boot, if no encryption key configuration exists, `nvs_flash_generate_keys()` creates one. Factory reset erases the entire `nvs` partition with `nvs_flash_erase_partition("nvs")` so all user configuration is wiped; the HTTPS certificate and key remain available because they are embedded in the app binary.
 
@@ -363,11 +409,18 @@ the certificate CN/SAN for a specific device image.
 
 - `none` — uplink task is idle.
 - `mqtt` — connects to `mqtt_host:mqtt_port` using `mqtt_user`/`mqtt_pass`.
-  Port `8883` selects TLS with the embedded CA bundle; other ports use plain TCP.
+  Ports `8883` and `443` select TLS with the embedded CA bundle; other ports use plain TCP.
 - `http` — POSTs JSON telemetry to `http_url`. HTTPS uses the embedded CA bundle
   unless `http_insecure` is set, which also skips certificate CN verification.
 
 The legacy `thingsboard` mode has been removed.
+
+`uplink_task_start(const auranode_config_t *cfg)` returns `esp_err_t`.
+If the CA bundle cannot be loaded for a TLS-enabled configuration, the function
+logs the error, disables uplink, and returns `ESP_OK` so boot can continue.
+`uplink_get_state()` is safe to call before initialization: it returns a zeroed
+state if the internal mutex has not been created. `uplink_state_name()` exposes
+the human-readable state text.
 
 ### HTTP(S) error categorization and retry policy
 
