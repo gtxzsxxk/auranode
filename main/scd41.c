@@ -64,7 +64,11 @@ esp_err_t scd41_start_periodic_measurement(i2c_master_dev_handle_t dev)
 
 esp_err_t scd41_stop_periodic_measurement(i2c_master_dev_handle_t dev)
 {
-	return scd41_send_command(dev, SCD41_CMD_STOP_PERIODIC_MEASUREMENT);
+	esp_err_t err =
+	    scd41_send_command(dev, SCD41_CMD_STOP_PERIODIC_MEASUREMENT);
+	if (err == ESP_OK)
+		vTaskDelay(pdMS_TO_TICKS(500));
+	return err;
 }
 
 esp_err_t scd41_get_data_ready_status(i2c_master_dev_handle_t dev, bool *ready)
