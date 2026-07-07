@@ -293,29 +293,11 @@ static void render_setup_page(lifecycle_phase_t phase,
 static void render_data_link_page(void)
 {
 	uplink_public_state_t state = uplink_get_state();
-	const char *state_str;
+	const char *state_str = uplink_state_name(state.state);
 	char line[40];
 	int64_t now_ms = time_ms();
 	int64_t elapsed_ms =
 	    state.last_success_ms > 0 ? now_ms - state.last_success_ms : 0;
-
-	switch (state.state) {
-	case UPLINK_STATE_OFF:
-		state_str = "Off";
-		break;
-	case UPLINK_STATE_DISCONNECTED:
-		state_str = "Disconnected";
-		break;
-	case UPLINK_STATE_CONNECTING:
-		state_str = "Connecting";
-		break;
-	case UPLINK_STATE_CONNECTED:
-		state_str = "Connected";
-		break;
-	default:
-		state_str = "Unknown";
-		break;
-	}
 
 	u8g2_SetFont(&u8g2, FONT_BODY);
 
