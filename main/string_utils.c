@@ -9,8 +9,12 @@ void string_utf8_safe_copy(char *out, const char *in, size_t dest_size)
 
 void string_utf8_truncate_bytes(char *out, const char *in, size_t max_bytes)
 {
-	if (max_bytes == 0 || out == NULL)
+	if (out == NULL)
 		return;
+	if (max_bytes == 0) {
+		out[0] = '\0';
+		return;
+	}
 
 	size_t len = strlen(in);
 	if (len > max_bytes)
