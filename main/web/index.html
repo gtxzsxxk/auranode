@@ -15,7 +15,10 @@ label.inline{display:flex;align-items:center;gap:6px}
 label.inline input{width:auto}
 input,select{width:100%;padding:8px;background:#333;border:1px solid #444;color:#eee;border-radius:6px;box-sizing:border-box}
 button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;border-radius:6px;color:#fff;font-weight:bold}
+button:disabled{opacity:.6;cursor:not-allowed}
 .danger{background:#ff453a}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin 1s linear infinite;margin-right:6px;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
 #msg{margin-top:8px;font-size:12px;color:#aaa}
 .hidden{display:none}
 </style></head><body>
@@ -67,9 +70,9 @@ button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;bo
 <label>Interval (s)<input name="uplink_interval_s" id="uplink_interval_s" type="number"></label>
 <button type="submit">Save & Reboot</button>
 </form>
-<button class="danger" onclick="reboot()">Reboot</button>
-<button class="danger" onclick="factoryReset()">Factory Reset</button>
-<button onclick="logout()">Logout</button>
+<button class="danger" onclick="reboot(this)">Reboot</button>
+<button class="danger" onclick="factoryReset(this)">Factory Reset</button>
+<button onclick="logout(this)">Logout</button>
 <div id="msg"></div>
 </div>
 </div>
@@ -78,6 +81,12 @@ button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;bo
 const $=id=>document.getElementById(id);
 function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');}
 function showApp(){$('login').classList.add('hidden');$('app').classList.remove('hidden');}
+function setLoading(btn,loading){
+  if(!btn)return;
+  btn.disabled=loading;
+  if(!btn.dataset.origText)btn.dataset.origText=btn.textContent.trim();
+  btn.innerHTML=loading?'<span class="spinner"></span>'+btn.dataset.origText:btn.dataset.origText;
+}
 async function api(path,opts={}){
   const r=await fetch(path,opts);
   if(r.status===401){showLogin();throw new Error('Unauthorized');}
@@ -93,16 +102,21 @@ async function checkSession(){
 $('login_form').onsubmit=async e=>{
   e.preventDefault();
   $('login_msg').textContent='';
+  const btn=e.target.querySelector('button');
+  setLoading(btn,true);
   const body=new URLSearchParams({password:$('login_password').value});
   try{
     const r=await fetch('/api/login',{method:'POST',body});
     if(r.ok){$('login_password').value='';showApp();refresh();loadCfg();scan();}
     else{$('login_msg').textContent='Invalid password';}
   }catch(err){$('login_msg').textContent='Login failed: '+err;}
+  finally{setLoading(btn,false);}
 };
-async function logout(){
-  await fetch('/api/logout',{method:'POST'});
-  showLogin();
+async function logout(btn){
+  setLoading(btn,true);
+  try{await fetch('/api/logout',{method:'POST'});showLogin();}
+  catch(e){$('msg').textContent='Logout failed: '+e;}
+  finally{setLoading(btn,false);}
 }
 async function refresh(){
   try{
@@ -140,6 +154,8 @@ function toggleWifiOpen(){
 $('uplink_mode').onchange=toggleFields;
 $('cfg').onsubmit=async e=>{
   e.preventDefault();
+  const btn=e.target.querySelector('button');
+  setLoading(btn,true);
   $('msg').textContent='Saving...';
   const fd=new FormData(e.target);
   if(!fd.get('wifi_pass') && !$('wifi_open').checked) fd.delete('wifi_pass');
@@ -150,6 +166,7 @@ $('cfg').onsubmit=async e=>{
     const t=await r.text();
     $('msg').textContent=r.ok?'Saved, rebooting...':t;
   }catch(err){$('msg').textContent='Save failed: '+err;}
+  finally{setLoading(btn,false);}
 };
 async function scan(){
   try{
@@ -159,8 +176,8 @@ async function scan(){
     list.forEach(ap=>{const o=document.createElement('option');o.value=ap.ssid;dl.appendChild(o);});
   }catch(e){console.error('scan failed',e);}
 }
-async function reboot(){if(confirm('Reboot?')){await api('/api/reboot',{method:'POST'});$('msg').textContent='Rebooting...';}}
-async function factoryReset(){if(!confirm('Erase all settings?'))return;try{const r=await api('/api/reset',{method:'POST'});const t=await r.text();$('msg').textContent=r.ok?t:'Reset failed: '+t;}catch(e){$('msg').textContent='Reset failed: '+e;}}
+async function reboot(btn){if(!confirm('Reboot?'))return;setLoading(btn,true);try{await api('/api/reboot',{method:'POST'});$('msg').textContent='Rebooting...';}catch(e){$('msg').textContent='Reboot failed: '+e;}}
+async function factoryReset(btn){if(!confirm('Erase all settings?'))return;setLoading(btn,true);try{const r=await api('/api/reset',{method:'POST'});const t=await r.text();$('msg').textContent=r.ok?t:'Reset failed: '+t;}catch(e){$('msg').textContent='Reset failed: '+e;}}
 checkSession();
 setInterval(refresh,5000);
 </script>

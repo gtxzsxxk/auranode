@@ -73,6 +73,7 @@ static bool validate_session(const char *sid)
 	if (sid == NULL || sid[0] == '\0')
 		return false;
 
+	ESP_LOGD(TAG, "Validating session");
 	xSemaphoreTake(s_sessions_mutex, portMAX_DELAY);
 	for (int i = 0; i < MAX_SESSIONS; i++) {
 		if (s_sessions[i].active &&
@@ -81,8 +82,10 @@ static bool validate_session(const char *sid)
 			if ((uint32_t)(now_ms - s_sessions[i].created_ms) >
 			    SESSION_TIMEOUT_MS) {
 				s_sessions[i].active = false;
+				ESP_LOGI(TAG, "Session expired");
 			} else {
 				valid = true;
+				s_sessions[i].created_ms = now_ms;
 			}
 			break;
 		}
@@ -121,8 +124,10 @@ static void set_session_cookie(httpd_req_t *req, const char *sid)
 {
 	char cookie[128];
 
-	snprintf(cookie, sizeof(cookie),
-		 "sid=%s; Secure; HttpOnly; SameSite=Strict", sid);
+	snprintf(
+	    cookie, sizeof(cookie),
+	    "sid=%s; Path=/; Max-Age=1800; Secure; HttpOnly; SameSite=Strict",
+	    sid);
 	httpd_resp_set_hdr(req, "Set-Cookie", cookie);
 }
 
@@ -435,14 +440,21 @@ static esp_err_t read_post_body(httpd_req_t *req, char *buf, size_t buf_size)
 		return ESP_FAIL;
 	}
 
-	ret = httpd_req_recv(req, buf, MIN(req->content_len, buf_size - 1));
-	if (ret <= 0) {
-		ESP_LOGE(TAG, "Failed to receive POST body");
-		httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-				    "Failed to read body");
-		return ESP_FAIL;
+	int remaining = req->content_len;
+	int total = 0;
+	while (remaining > 0) {
+		ret = httpd_req_recv(req, buf + total, remaining);
+		if (ret <= 0) {
+			ESP_LOGE(TAG, "Failed to receive POST body");
+			httpd_resp_send_err(req,
+					    HTTPD_500_INTERNAL_SERVER_ERROR,
+					    "Failed to read body");
+			return ESP_FAIL;
+		}
+		total += ret;
+		remaining -= ret;
 	}
-	buf[ret] = '\0';
+	buf[total] = '\0';
 	return ESP_OK;
 }
 
@@ -833,6 +845,7 @@ static esp_err_t api_login_post_handler(httpd_req_t *req)
 		return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
 					   "Session full");
 
+	ESP_LOGI(TAG, "Login successful, session created");
 	set_session_cookie(req, sid);
 	return httpd_resp_sendstr(req, "OK");
 }
