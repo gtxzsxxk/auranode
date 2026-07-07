@@ -62,6 +62,7 @@ button{width:100%;padding:10px;margin-top:10px;background:#0a84ff;border:none;bo
 <div id="http_fields" style="display:none">
 <label>URL<input name="http_url" id="http_url" placeholder="https://thingsboard.cloud/api/v1/{token}/telemetry"></label>
 <label class="inline"><input type="checkbox" name="http_insecure" id="http_insecure"> Skip HTTPS certificate verification (insecure)</label>
+<input type="hidden" name="http_insecure" value="off">
 </div>
 <label>Interval (s)<input name="uplink_interval_s" id="uplink_interval_s" type="number"></label>
 <button type="submit">Save & Reboot</button>

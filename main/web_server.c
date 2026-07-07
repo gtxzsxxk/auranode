@@ -9,6 +9,8 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "form_field.h"
+#include "freertos/semphr.h"
 #include "lwip/sockets.h"
 #include "nvs_config.h"
 #include "sensor_state.h"
@@ -33,6 +35,7 @@ typedef struct {
 
 static session_t s_sessions[MAX_SESSIONS];
 static httpd_handle_t s_server;
+static SemaphoreHandle_t s_sessions_mutex;
 
 static void generate_session_id(char *out, size_t len)
 {
@@ -47,21 +50,30 @@ static void generate_session_id(char *out, size_t len)
 
 static const char *create_session(void)
 {
+	const char *sid = NULL;
+
+	xSemaphoreTake(s_sessions_mutex, portMAX_DELAY);
 	for (int i = 0; i < MAX_SESSIONS; i++) {
 		if (!s_sessions[i].active) {
 			s_sessions[i].active = true;
 			generate_session_id(s_sessions[i].sid, SESSION_LEN);
 			s_sessions[i].created_ms = (uint32_t)time_ms();
-			return s_sessions[i].sid;
+			sid = s_sessions[i].sid;
+			break;
 		}
 	}
-	return NULL;
+	xSemaphoreGive(s_sessions_mutex);
+	return sid;
 }
 
 static bool validate_session(const char *sid)
 {
+	bool valid = false;
+
 	if (sid == NULL || sid[0] == '\0')
 		return false;
+
+	xSemaphoreTake(s_sessions_mutex, portMAX_DELAY);
 	for (int i = 0; i < MAX_SESSIONS; i++) {
 		if (s_sessions[i].active &&
 		    strcmp(s_sessions[i].sid, sid) == 0) {
@@ -69,12 +81,14 @@ static bool validate_session(const char *sid)
 			if ((uint32_t)(now_ms - s_sessions[i].created_ms) >
 			    SESSION_TIMEOUT_MS) {
 				s_sessions[i].active = false;
-				return false;
+			} else {
+				valid = true;
 			}
-			return true;
+			break;
 		}
 	}
-	return false;
+	xSemaphoreGive(s_sessions_mutex);
+	return valid;
 }
 
 static bool session_extract_sid(const char *cookie, char *out, size_t out_len);
@@ -187,17 +201,6 @@ static const char *s_saved_html =
     "<p>Rebooting and connecting to your WiFi...</p>"
     "</body></html>";
 
-static int hex_value(char c)
-{
-	if (c >= '0' && c <= '9')
-		return c - '0';
-	if (c >= 'A' && c <= 'F')
-		return c - 'A' + 10;
-	if (c >= 'a' && c <= 'f')
-		return c - 'a' + 10;
-	return -1;
-}
-
 static void json_escape(char *out, size_t out_len, const char *in)
 {
 	size_t i = 0;
@@ -259,6 +262,9 @@ static bool session_extract_sid(const char *cookie, char *out, size_t out_len)
 	size_t key_len = strlen(key);
 	const char *p = cookie;
 
+	if (cookie == NULL || out == NULL || out_len == 0)
+		return false;
+
 	while (p != NULL) {
 		while (*p == ' ' || *p == '\t')
 			p++;
@@ -282,70 +288,45 @@ static bool session_extract_sid(const char *cookie, char *out, size_t out_len)
 
 static bool parse_bool_field(const char *body, const char *key, bool *out)
 {
-	size_t key_len = strlen(key);
-	const char *p = body;
+	form_field_t field;
+	char buf[16];
 
-	while (p != NULL) {
-		p = strstr(p, key);
-		if (p == NULL)
-			return false;
-		if ((p == body || p[-1] == '&') && p[key_len] == '=') {
-			p += key_len + 1;
-			const char *end = strchr(p, '&');
-			if (end == NULL)
-				end = p + strlen(p);
-			while (p < end && (*p == ' ' || *p == '\t'))
-				p++;
-			while (end > p &&
-			       (*(end - 1) == ' ' || *(end - 1) == '\t'))
-				end--;
+	if (out == NULL)
+		return false;
 
-			size_t val_len = end - p;
-			bool is_true =
-			    (val_len == 1 && *p == '1') ||
-			    (val_len == 4 && strncasecmp(p, "true", 4) == 0) ||
-			    (val_len == 2 && strncasecmp(p, "on", 2) == 0);
-			bool is_false =
-			    (val_len == 1 && *p == '0') ||
-			    (val_len == 5 && strncasecmp(p, "false", 5) == 0) ||
-			    (val_len == 3 && strncasecmp(p, "off", 3) == 0);
+	if (!form_field_find(body, key, &field) || !field.found)
+		return false;
 
-			if (is_true) {
-				*out = true;
-				return true;
-			}
-			if (is_false) {
-				*out = false;
-				return true;
-			}
-			ESP_LOGW(TAG, "Invalid boolean value for %s", key);
-			return false;
-		}
-		p += key_len;
+	if (!form_field_decode(&field, buf, sizeof(buf)))
+		return false;
+
+	if (strcasecmp(buf, "on") == 0 || strcasecmp(buf, "true") == 0 ||
+	    strcmp(buf, "1") == 0) {
+		*out = true;
+		return true;
 	}
+
+	if (strcasecmp(buf, "off") == 0 || strcasecmp(buf, "false") == 0 ||
+	    strcmp(buf, "0") == 0) {
+		*out = false;
+		return true;
+	}
+
+	ESP_LOGW(TAG, "Invalid boolean value for %s", key);
 	return false;
 }
 
 static bool field_value_len(const char *body, const char *key, size_t *len)
 {
-	size_t key_len = strlen(key);
-	const char *p = body;
+	form_field_t field;
 
-	while (p != NULL) {
-		p = strstr(p, key);
-		if (p == NULL)
-			return false;
-		if ((p == body || p[-1] == '&') && p[key_len] == '=') {
-			p += key_len + 1;
-			const char *end = strchr(p, '&');
-			if (end == NULL)
-				end = p + strlen(p);
-			*len = end - p;
-			return true;
-		}
-		p += key_len;
-	}
-	return false;
+	if (len == NULL)
+		return false;
+
+	if (!form_field_find(body, key, &field) || !field.found)
+		return false;
+
+	return form_field_len(&field, len);
 }
 
 #define WIFI_SSID_MAX_LEN   (WIFI_SSID_LEN - 1)
@@ -357,15 +338,26 @@ static bool field_value_len(const char *body, const char *key, size_t *len)
 #define URL_MAX_LEN	    (URL_LEN - 1)
 
 static bool parse_form_field(const char *body, const char *key, char *out,
-			     size_t out_len);
+			     size_t out_len)
+{
+	form_field_t field;
+
+	if (out == NULL || out_len == 0)
+		return false;
+
+	if (!form_field_find(body, key, &field) || !field.found)
+		return false;
+
+	return form_field_decode(&field, out, out_len);
+}
 
 static bool field_too_long(const char *body, const char *key, size_t max_len)
 {
-	char tmp[POST_BUF_SIZE + 1];
+	size_t len;
 
-	if (!parse_form_field(body, key, tmp, sizeof(tmp)))
+	if (!field_value_len(body, key, &len))
 		return false;
-	return strlen(tmp) > max_len;
+	return len > max_len;
 }
 
 static bool validate_config_lengths(httpd_req_t *req, const char *body)
@@ -391,50 +383,6 @@ static bool validate_config_lengths(httpd_req_t *req, const char *body)
 			return false;
 		}
 	}
-	return true;
-}
-
-static bool parse_form_field(const char *body, const char *key, char *out,
-			     size_t out_len)
-{
-	const char *p = body;
-	size_t key_len = strlen(key);
-	const char *end;
-	size_t i = 0;
-
-	if (out_len == 0)
-		return false;
-
-	while (p != NULL) {
-		p = strstr(p, key);
-		if (p == NULL)
-			return false;
-		if ((p == body || p[-1] == '&') && p[key_len] == '=') {
-			p += key_len + 1;
-			break;
-		}
-		p += key_len;
-	}
-
-	end = strchr(p, '&');
-	if (end == NULL)
-		end = p + strlen(p);
-
-	while (p < end && i + 1 < out_len) {
-		if (*p == '+') {
-			out[i++] = ' ';
-		} else if (*p == '%' && (p + 2) < end && hex_value(p[1]) >= 0 &&
-			   hex_value(p[2]) >= 0) {
-			out[i++] =
-			    (char)((hex_value(p[1]) << 4) | hex_value(p[2]));
-			p += 2;
-		} else {
-			out[i++] = *p;
-		}
-		p++;
-	}
-
-	out[i] = '\0';
 	return true;
 }
 
@@ -875,6 +823,7 @@ static esp_err_t api_logout_post_handler(httpd_req_t *req)
 		char sid[SESSION_LEN + 1];
 
 		if (session_extract_sid(cookie, sid, sizeof(sid))) {
+			xSemaphoreTake(s_sessions_mutex, portMAX_DELAY);
 			for (int i = 0; i < MAX_SESSIONS; i++) {
 				if (s_sessions[i].active &&
 				    strcmp(s_sessions[i].sid, sid) == 0) {
@@ -882,6 +831,7 @@ static esp_err_t api_logout_post_handler(httpd_req_t *req)
 					break;
 				}
 			}
+			xSemaphoreGive(s_sessions_mutex);
 		}
 	}
 
@@ -924,8 +874,16 @@ esp_err_t web_server_start(void)
 	config.httpd.lru_purge_enable = true;
 	config.httpd.max_uri_handlers = 12;
 
+	s_sessions_mutex = xSemaphoreCreateMutex();
+	if (s_sessions_mutex == NULL) {
+		ESP_LOGE(TAG, "Failed to create sessions mutex");
+		return ESP_ERR_NO_MEM;
+	}
+
 	if (httpd_ssl_start(&server, &config) != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to start HTTPS server");
+		vSemaphoreDelete(s_sessions_mutex);
+		s_sessions_mutex = NULL;
 		return ESP_FAIL;
 	}
 
@@ -968,6 +926,8 @@ esp_err_t web_server_start(void)
 	if (reg_err != ESP_OK) {
 		httpd_ssl_stop(server);
 		s_server = NULL;
+		vSemaphoreDelete(s_sessions_mutex);
+		s_sessions_mutex = NULL;
 		return ESP_FAIL;
 	}
 
@@ -980,5 +940,9 @@ void web_server_stop(void)
 	if (s_server != NULL) {
 		httpd_ssl_stop(s_server);
 		s_server = NULL;
+	}
+	if (s_sessions_mutex != NULL) {
+		vSemaphoreDelete(s_sessions_mutex);
+		s_sessions_mutex = NULL;
 	}
 }

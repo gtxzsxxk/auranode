@@ -31,8 +31,9 @@ __pycache__/
 *.log
 *.tmp
 
-# Superpowers visual companion
-.superpowers/
+# Host test binaries
+tests/host/test_*
+
 
 # Superpowers specs/plans (local working docs)
 docs/superpowers/
