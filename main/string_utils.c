@@ -25,8 +25,6 @@ void string_utf8_truncate_bytes(char *out, const char *in, size_t max_bytes)
 		return;
 	}
 
-	out[0] = '\0';
-
 	size_t len = strlen(in);
 	if (len > max_bytes)
 		len = max_bytes;

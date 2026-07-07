@@ -344,6 +344,7 @@ void wifi_manager_stop_ap(void)
 			return;
 		}
 		clear_ap_state();
+		clear_sta_state();
 
 		err = esp_wifi_set_mode(WIFI_MODE_STA);
 		if (err != ESP_OK) {
@@ -357,8 +358,6 @@ void wifi_manager_stop_ap(void)
 				 esp_err_to_name(err));
 			return;
 		}
-
-		clear_sta_state();
 
 		if (s_sta_configured) {
 			err = esp_wifi_connect();
@@ -409,6 +408,7 @@ void wifi_manager_stop_sta(void)
 			return;
 		}
 		clear_sta_state();
+		clear_ap_state();
 
 		err = esp_wifi_set_mode(WIFI_MODE_AP);
 		if (err != ESP_OK) {
@@ -422,8 +422,6 @@ void wifi_manager_stop_sta(void)
 				 esp_err_to_name(err));
 			return;
 		}
-
-		clear_ap_state();
 
 		xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 		g_network_state.ap_active = true;
