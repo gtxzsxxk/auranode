@@ -83,10 +83,6 @@ static void scd41_reader_task(void *pvParameters)
 				consecutive_failures = 0;
 				sensor_state_set_fault(false);
 
-				printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
-				       co2_ppm, temperature_c, rh_pct);
-				fflush(stdout);
-
 				xSemaphoreTake(g_sensor_data_mutex,
 					       portMAX_DELAY);
 				g_sensor_data.co2_ppm = co2_ppm;
