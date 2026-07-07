@@ -37,7 +37,8 @@ typedef struct {
 	char mode[16];
 } uplink_public_state_t;
 
-void uplink_task_start(const auranode_config_t *cfg);
+esp_err_t uplink_task_start(const auranode_config_t *cfg);
 uplink_public_state_t uplink_get_state(void);
+const char *uplink_state_name(uplink_state_t state);
 
 #endif /* UPLINK_TASK_H */

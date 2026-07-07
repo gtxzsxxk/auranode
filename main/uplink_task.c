@@ -33,7 +33,7 @@ static TaskHandle_t s_task_handle;
 static volatile bool s_mqtt_connected;
 static char s_ca_bundle_pem[4096];
 
-static const char *state_name(uplink_state_t state)
+const char *uplink_state_name(uplink_state_t state)
 {
 	switch (state) {
 	case UPLINK_STATE_OFF:
@@ -64,7 +64,7 @@ static void update_state_ex(uplink_state_t state,
 		s_public_state.last_error_text[0] = '\0';
 	}
 	xSemaphoreGive(s_state_mutex);
-	ESP_LOGW(TAG, "State: %s", state_name(state));
+	ESP_LOGW(TAG, "State: %s", uplink_state_name(state));
 }
 
 static void update_state(uplink_state_t state)
@@ -140,6 +140,11 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
 	}
 }
 
+static bool mqtt_needs_tls(const auranode_config_t *cfg)
+{
+	return cfg->mqtt_port == 8883 || cfg->mqtt_port == 443;
+}
+
 static esp_err_t build_mqtt_config(esp_mqtt_client_config_t *mqtt_cfg)
 {
 	memset(mqtt_cfg, 0, sizeof(*mqtt_cfg));
@@ -162,7 +167,7 @@ static esp_err_t build_mqtt_config(esp_mqtt_client_config_t *mqtt_cfg)
 	mqtt_cfg->credentials.authentication.password =
 	    s_config.mqtt_pass[0] != '\0' ? s_config.mqtt_pass : NULL;
 
-	if (s_config.mqtt_port == 8883) {
+	if (mqtt_needs_tls(&s_config)) {
 		mqtt_cfg->broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
 		/* ESP-IDF treats non-zero certificate_len as DER; pass a
 		 * null-terminated PEM buffer with len==0 so it is parsed as
@@ -591,13 +596,13 @@ static void uplink_loop(void *pvParameters)
 	}
 }
 
-void uplink_task_start(const auranode_config_t *cfg)
+esp_err_t uplink_task_start(const auranode_config_t *cfg)
 {
 	if (cfg == NULL)
-		return;
+		return ESP_ERR_INVALID_ARG;
 
 	bool needs_ca_bundle = false;
-	if (strcmp(cfg->uplink_mode, "mqtt") == 0 && cfg->mqtt_port == 8883)
+	if (strcmp(cfg->uplink_mode, "mqtt") == 0 && mqtt_needs_tls(cfg))
 		needs_ca_bundle = true;
 	else if (strcmp(cfg->uplink_mode, "http") == 0 && !cfg->http_insecure &&
 		 strncmp(cfg->http_url, "https://", 8) == 0)
@@ -605,7 +610,7 @@ void uplink_task_start(const auranode_config_t *cfg)
 
 	if (needs_ca_bundle && !load_ca_bundle()) {
 		ESP_LOGE(TAG, "Failed to load CA bundle, uplink disabled");
-		return;
+		return ESP_OK; /* boot continues; uplink disabled */
 	}
 
 	s_config = *cfg;
@@ -625,7 +630,7 @@ void uplink_task_start(const auranode_config_t *cfg)
 	s_state_mutex = xSemaphoreCreateMutex();
 	if (s_state_mutex == NULL) {
 		ESP_LOGE(TAG, "Failed to create state mutex");
-		return;
+		return ESP_ERR_NO_MEM;
 	}
 
 	BaseType_t created = xTaskCreate(uplink_loop, "uplink", TASK_STACK_SIZE,
@@ -634,13 +639,19 @@ void uplink_task_start(const auranode_config_t *cfg)
 		ESP_LOGE(TAG, "Failed to create uplink task");
 		vSemaphoreDelete(s_state_mutex);
 		s_state_mutex = NULL;
-		return;
+		return ESP_ERR_NO_MEM;
 	}
+	return ESP_OK;
 }
 
 uplink_public_state_t uplink_get_state(void)
 {
-	uplink_public_state_t state;
+	uplink_public_state_t state = {0};
+
+	if (s_state_mutex == NULL) {
+		ESP_LOGW(TAG, "Uplink state not initialized");
+		return state;
+	}
 
 	xSemaphoreTake(s_state_mutex, portMAX_DELAY);
 	state = s_public_state;

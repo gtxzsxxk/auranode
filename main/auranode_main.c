@@ -213,19 +213,6 @@ void app_main(void)
 		goto fail_web;
 	}
 
-	{
-		auranode_config_t cfg;
-
-		err = nvs_config_load(&cfg);
-		if (err != ESP_OK) {
-			ESP_LOGW(TAG,
-				 "Failed to load config: %s, using defaults",
-				 esp_err_to_name(err));
-			nvs_config_load_default(&cfg);
-		}
-		uplink_task_start(&cfg);
-	}
-
 	BaseType_t display_task_created =
 	    xTaskCreate(display_task, "display", DISPLAY_TASK_STACK_SIZE, NULL,
 			DISPLAY_TASK_PRIORITY, &g_display_task_handle);
@@ -242,15 +229,34 @@ void app_main(void)
 		goto fail_reader;
 	}
 
+	{
+		auranode_config_t cfg;
+
+		err = nvs_config_load(&cfg);
+		if (err != ESP_OK) {
+			ESP_LOGW(TAG,
+				 "Failed to load config: %s, using defaults",
+				 esp_err_to_name(err));
+			nvs_config_load_default(&cfg);
+		}
+		err = uplink_task_start(&cfg);
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to start uplink task: %s",
+				 esp_err_to_name(err));
+			goto fail_uplink;
+		}
+	}
+
 	return;
 
+fail_uplink:
+	/* uplink_task_start cleans up its own resources on failure. */
 fail_reader:
 	if (g_display_task_handle != NULL) {
 		vTaskDelete(g_display_task_handle);
 		g_display_task_handle = NULL;
 	}
 fail_display_task:
-	/* uplink_task_start has no public stop API */
 	web_server_stop();
 fail_web:
 	esp_wifi_stop();
