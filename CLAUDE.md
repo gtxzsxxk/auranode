@@ -104,7 +104,7 @@ The project follows the standard ESP-IDF component layout:
   - `main/nvs_config.c` / `main/nvs_config.h` — NVS-backed configuration storage. Provides `auranode_config_t`.
   - `main/config_manager.c` / `main/config_manager.h` — per-device AP password generation and retrieval.
   - `main/cert_manager.c` / `main/cert_manager.h` — loads the HTTPS device certificate and private key embedded into the app binary at build time.
-  - `main/system_commands.c` / `main/system_commands.h` — deferred reboot and factory-reset command queue.
+  - `main/system_commands.c` / `main/system_commands.h` — deferred reboot, factory-reset, and Wi-Fi stop command queue.
   - `main/web_server.c` / `main/web_server.h` — gzipped single-page HTTPS dashboard (`GET /`), REST API (`/api/*`), session-based login, and rate limiting.
   - `main/uplink_task.c` / `main/uplink_task.h` — MQTT/HTTP telemetry uplink task. HTTP(S) failures are categorized by response code or transport/TLS/DNS error; `4xx`/`TLS cert` errors retry at a fixed 60 s interval, while server/transport/DNS/TLS/unknown errors use exponential backoff. The last error text is shown on the OLED Data Link page while the internal state machine keeps its broad states (`Off`/`Disconnected`/`Connecting`/`Connected`).
   - `tools/generate_device_cert.py`, `tools/build_ca_bundle.py` — build-time tooling for the device certificate and trusted CA bundle.

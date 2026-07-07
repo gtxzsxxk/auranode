@@ -213,6 +213,25 @@ Key functions:
 
 The phase is exposed to `display.c` via a task notification so the OLED can switch pages accordingly.
 
+When the boot-config timeout expires or the last AP client disconnects after the
+timeout, the lifecycle code queues the AP stop request through
+`system_commands_wifi_stop_ap()` instead of calling `wifi_manager_stop_ap()`
+directly. This keeps the Wi-Fi mode switch out of the event/timer context.
+
+## system_commands queue
+
+`main/system_commands.c` provides a single FreeRTOS queue for blocking,
+flash, or radio operations:
+
+- `system_commands_reboot_delay_ms(uint32_t delay_ms)`
+- `system_commands_factory_reset()`
+- `system_commands_wifi_stop_ap()`
+- `system_commands_wifi_stop_sta()`
+
+The `command_task` runs at priority 2 and executes these operations serially.
+Factory reset always runs inside `command_task`; it is never executed
+synchronously from the HTTP server task or any other caller.
+
 ## Wi-Fi manager stop APIs
 
 `main/wifi_manager.c` exposes two stop functions in addition to `wifi_manager_init()`:
