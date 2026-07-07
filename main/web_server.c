@@ -51,18 +51,24 @@ static void generate_session_id(char *out, size_t len)
 static const char *create_session(void)
 {
 	const char *sid = NULL;
+	int active_count = 0;
 
 	xSemaphoreTake(s_sessions_mutex, portMAX_DELAY);
 	for (int i = 0; i < MAX_SESSIONS; i++) {
+		if (s_sessions[i].active)
+			active_count++;
 		if (!s_sessions[i].active) {
 			s_sessions[i].active = true;
 			generate_session_id(s_sessions[i].sid, SESSION_LEN);
 			s_sessions[i].created_ms = (uint32_t)time_ms();
 			sid = s_sessions[i].sid;
+			active_count++;
 			break;
 		}
 	}
 	xSemaphoreGive(s_sessions_mutex);
+	ESP_LOGW(TAG, "Create session: active=%d/%d, new_sid=%s", active_count,
+		 MAX_SESSIONS, sid ? "yes" : "none");
 	return sid;
 }
 
@@ -73,7 +79,7 @@ static bool validate_session(const char *sid)
 	if (sid == NULL || sid[0] == '\0')
 		return false;
 
-	ESP_LOGD(TAG, "Validating session");
+	ESP_LOGW(TAG, "Validating session");
 	xSemaphoreTake(s_sessions_mutex, portMAX_DELAY);
 	for (int i = 0; i < MAX_SESSIONS; i++) {
 		if (s_sessions[i].active &&
@@ -82,7 +88,7 @@ static bool validate_session(const char *sid)
 			if ((uint32_t)(now_ms - s_sessions[i].created_ms) >
 			    SESSION_TIMEOUT_MS) {
 				s_sessions[i].active = false;
-				ESP_LOGI(TAG, "Session expired");
+				ESP_LOGW(TAG, "Session expired");
 			} else {
 				valid = true;
 				s_sessions[i].created_ms = now_ms;
@@ -102,14 +108,25 @@ static bool is_authenticated(httpd_req_t *req)
 {
 	char cookie[256];
 	if (httpd_req_get_hdr_value_str(req, "Cookie", cookie,
-					sizeof(cookie)) != ESP_OK)
+					sizeof(cookie)) != ESP_OK) {
+		ESP_LOGW(TAG, "Auth failed for %s: no Cookie header", req->uri);
 		return false;
+	}
 
 	char sid[SESSION_LEN + 1];
-	if (!session_extract_sid(cookie, sid, sizeof(sid)))
+	if (!session_extract_sid(cookie, sid, sizeof(sid))) {
+		ESP_LOGW(TAG, "Auth failed for %s: no sid in cookie (%s)",
+			 req->uri, cookie);
 		return false;
+	}
 
-	return validate_session(sid);
+	if (!validate_session(sid)) {
+		ESP_LOGW(TAG, "Auth failed for %s: sid not found or expired",
+			 req->uri);
+		return false;
+	}
+
+	return true;
 }
 
 static esp_err_t require_auth(httpd_req_t *req)
@@ -124,11 +141,16 @@ static void set_session_cookie(httpd_req_t *req, const char *sid)
 {
 	char cookie[128];
 
-	snprintf(
-	    cookie, sizeof(cookie),
-	    "sid=%s; Path=/; Max-Age=1800; Secure; HttpOnly; SameSite=Strict",
-	    sid);
+	snprintf(cookie, sizeof(cookie),
+		 "sid=%s; Path=/api/; Max-Age=1800; Secure; HttpOnly; "
+		 "SameSite=Strict",
+		 sid);
 	httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+
+	/* Clear any stale session cookie left by older firmware at Path=/ */
+	httpd_resp_set_hdr(
+	    req, "Set-Cookie",
+	    "sid=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict");
 }
 
 #define RATE_LIMIT_MAX_CLIENTS	8
@@ -675,12 +697,16 @@ static esp_err_t network_get_handler(httpd_req_t *req)
 
 static esp_err_t config_get_handler(httpd_req_t *req)
 {
+	int64_t t0 = time_ms();
+
 	if (!rate_limit_check(req))
 		return rate_limit_response(req);
+	int64_t t_after_rl = time_ms();
 
 	auranode_config_t cfg;
 	char json[1024];
 	esp_err_t err = require_auth(req);
+	int64_t t_after_auth = time_ms();
 
 	if (err != ESP_OK)
 		return err;
@@ -695,6 +721,7 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 
 	if (nvs_config_load(&cfg) != ESP_OK)
 		nvs_config_load_default(&cfg);
+	int64_t t_after_load = time_ms();
 
 	json_escape(esc_uplink_device_name, sizeof(esc_uplink_device_name),
 		    cfg.uplink_device_name);
@@ -704,6 +731,7 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 	json_escape(esc_http_url, sizeof(esc_http_url), cfg.http_url);
 	json_escape(esc_mqtt_user, sizeof(esc_mqtt_user), cfg.mqtt_user);
 	json_escape(esc_mqtt_topic, sizeof(esc_mqtt_topic), cfg.mqtt_topic);
+	int64_t t_after_escape = time_ms();
 
 	snprintf(json, sizeof(json),
 		 "{\"uplink_device_name\":\"%s\",\"wifi_ssid\":\"%s\",\"uplink_"
@@ -716,9 +744,20 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 		 cfg.uplink_interval_s, esc_mqtt_host, cfg.mqtt_port,
 		 esc_mqtt_user, esc_mqtt_topic, esc_http_url,
 		 cfg.http_insecure ? "true" : "false");
+	int64_t t_after_json = time_ms();
 
 	httpd_resp_set_type(req, "application/json");
-	return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+	esp_err_t ret = httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+	int64_t t_done = time_ms();
+
+	ESP_LOGW(
+	    TAG,
+	    "/api/config timing total=%lld ms: rl=%lld auth=%lld load=%lld "
+	    "escape=%lld json=%lld send=%lld",
+	    t_done - t0, t_after_rl - t0, t_after_auth - t_after_rl,
+	    t_after_load - t_after_auth, t_after_escape - t_after_load,
+	    t_after_json - t_after_escape, t_done - t_after_json);
+	return ret;
 }
 
 static esp_err_t scan_get_handler(httpd_req_t *req)
@@ -827,6 +866,9 @@ static esp_err_t api_login_post_handler(httpd_req_t *req)
 	size_t pw_len;
 	if (!field_value_len(buf, "password", &pw_len) ||
 	    pw_len != AP_PASSWORD_LEN - 1) {
+		ESP_LOGW(TAG, "Login rejected: password length %u, expected %u",
+			 (unsigned int)pw_len,
+			 (unsigned int)(AP_PASSWORD_LEN - 1));
 		return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED,
 					   "Invalid password");
 	}
@@ -836,16 +878,19 @@ static esp_err_t api_login_post_handler(httpd_req_t *req)
 		return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
 					   "Missing password");
 
-	if (strcmp(password, config_manager_get_ap_password()) != 0)
+	const char *expected = config_manager_get_ap_password();
+	if (strcmp(password, expected) != 0) {
+		ESP_LOGW(TAG, "Login rejected: password mismatch");
 		return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED,
 					   "Invalid password");
+	}
 
 	const char *sid = create_session();
 	if (sid == NULL)
 		return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
 					   "Session full");
 
-	ESP_LOGI(TAG, "Login successful, session created");
+	ESP_LOGW(TAG, "Login successful, session created (slot active)");
 	set_session_cookie(req, sid);
 	return httpd_resp_sendstr(req, "OK");
 }
@@ -876,7 +921,10 @@ static esp_err_t api_logout_post_handler(httpd_req_t *req)
 
 	httpd_resp_set_hdr(
 	    req, "Set-Cookie",
-	    "sid=; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
+	    "sid=; Path=/api/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
+	httpd_resp_set_hdr(
+	    req, "Set-Cookie",
+	    "sid=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
 	return httpd_resp_sendstr(req, "OK");
 }
 
@@ -902,6 +950,8 @@ esp_err_t web_server_start(void)
 {
 	httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
 	httpd_handle_t server = NULL;
+
+	esp_log_level_set(TAG, ESP_LOG_INFO);
 
 	config.servercert = (const uint8_t *)cert_manager_get_cert_pem();
 	config.servercert_len = strlen(cert_manager_get_cert_pem()) + 1;

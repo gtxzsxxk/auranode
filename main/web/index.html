@@ -21,7 +21,13 @@ button:disabled{opacity:.6;cursor:not-allowed}
 @keyframes spin{to{transform:rotate(360deg)}}
 #msg{margin-top:8px;font-size:12px;color:#aaa}
 .hidden{display:none}
+#loading-overlay{position:fixed;inset:0;background:#111;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px}
+#loading-overlay .bar{width:240px;height:6px;background:#333;border-radius:3px;overflow:hidden}
+#loading-overlay .bar::after{content:"";display:block;width:40%;height:100%;background:#0a84ff;border-radius:3px;animation:load 1.2s ease-in-out infinite}
+@keyframes load{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+#loading-overlay p{margin:0;font-size:14px;color:#aaa}
 </style></head><body>
+<div id="loading-overlay" style="display:none"><p>Loading AuraNode...</p><div class="bar"></div></div>
 <h1>AuraNode <span id="host" style="font-size:12px;color:#aaa"></span></h1>
 
 <div id="login" class="card">
@@ -79,8 +85,20 @@ button:disabled{opacity:.6;cursor:not-allowed}
 
 <script>
 const $=id=>document.getElementById(id);
-function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');}
-function showApp(){$('login').classList.add('hidden');$('app').classList.remove('hidden');}
+let refreshTimer=null;
+function setLoadingOverlay(show){
+  const el=$('loading-overlay');
+  if(el)el.style.display=show?'flex':'none';
+}
+function startRefresh(){
+  if(refreshTimer)return;
+  refreshTimer=setInterval(refresh,5000);
+}
+function stopRefresh(){
+  if(refreshTimer){clearInterval(refreshTimer);refreshTimer=null;}
+}
+function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');stopRefresh();}
+function showApp(){$('login').classList.add('hidden');$('app').classList.remove('hidden');startRefresh();}
 function setLoading(btn,loading){
   if(!btn)return;
   btn.disabled=loading;
@@ -93,11 +111,27 @@ async function api(path,opts={}){
   return r;
 }
 async function checkSession(){
+  let shown=false;
+  let timedOut=false;
+  const showTimer=setTimeout(()=>{setLoadingOverlay(true);shown=true;},300);
+  const hideTimer=setTimeout(()=>{
+    timedOut=true;
+    setLoadingOverlay(false);
+    showLogin();
+  },5000);
   try{
     const r=await fetch('/api/config');
+    if(timedOut)return;
     if(r.ok){showApp();refresh();loadCfg();scan();}
     else{showLogin();}
-  }catch(e){showLogin();}
+  }catch(e){
+    if(timedOut)return;
+    showLogin();
+  }finally{
+    clearTimeout(showTimer);
+    clearTimeout(hideTimer);
+    if(shown && !timedOut)setLoadingOverlay(false);
+  }
 }
 $('login_form').onsubmit=async e=>{
   e.preventDefault();
@@ -170,7 +204,10 @@ $('cfg').onsubmit=async e=>{
 };
 async function scan(){
   try{
-    const list=await api('/api/scan').then(r=>r.json());
+    const r=await api('/api/scan');
+    if(!r.ok){console.error('scan returned status',r.status);return;}
+    const list=await r.json();
+    if(!Array.isArray(list)){console.error('scan returned non-array',list);return;}
     const dl=$('ssids');
     dl.innerHTML='';
     list.forEach(ap=>{const o=document.createElement('option');o.value=ap.ssid;dl.appendChild(o);});
@@ -179,6 +216,5 @@ async function scan(){
 async function reboot(btn){if(!confirm('Reboot?'))return;setLoading(btn,true);try{await api('/api/reboot',{method:'POST'});$('msg').textContent='Rebooting...';}catch(e){$('msg').textContent='Reboot failed: '+e;}}
 async function factoryReset(btn){if(!confirm('Erase all settings?'))return;setLoading(btn,true);try{const r=await api('/api/reset',{method:'POST'});const t=await r.text();$('msg').textContent=r.ok?t:'Reset failed: '+t;}catch(e){$('msg').textContent='Reset failed: '+e;}}
 checkSession();
-setInterval(refresh,5000);
 </script>
 </body></html>
