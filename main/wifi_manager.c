@@ -415,5 +415,9 @@ void wifi_manager_stop_sta(void)
 				 esp_err_to_name(err));
 			return;
 		}
+
+		xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+		g_network_state.ap_active = true;
+		xSemaphoreGive(g_network_state_mutex);
 	}
 }
