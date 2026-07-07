@@ -125,7 +125,10 @@ void app_main(void)
 {
 	ESP_LOGI(TAG, "AuraNode starting");
 
-	lifecycle_init();
+	if (lifecycle_init() != ESP_OK) {
+		ESP_LOGE(TAG, "Lifecycle init failed");
+		return;
+	}
 
 	ESP_ERROR_CHECK(nvs_config_init());
 	if (sensor_state_init() != ESP_OK) {

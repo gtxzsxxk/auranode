@@ -154,7 +154,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 esp_err_t wifi_manager_init(void)
 {
 	g_network_state_mutex = xSemaphoreCreateMutex();
-	configASSERT(g_network_state_mutex != NULL);
+	if (g_network_state_mutex == NULL) {
+		ESP_LOGE(TAG, "Failed to create network state mutex");
+		return ESP_ERR_NO_MEM;
+	}
 
 	memset(&g_network_state, 0, sizeof(g_network_state));
 

@@ -1,6 +1,7 @@
 #ifndef LIFECYCLE_H
 #define LIFECYCLE_H
 
+#include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -15,7 +16,7 @@ typedef enum {
 extern lifecycle_phase_t g_phase;
 extern SemaphoreHandle_t g_phase_mutex;
 
-void lifecycle_init(void);
+esp_err_t lifecycle_init(void);
 lifecycle_phase_t lifecycle_get_phase(void);
 void lifecycle_set_phase(lifecycle_phase_t phase);
 void lifecycle_set_ap_client_count(uint8_t count);

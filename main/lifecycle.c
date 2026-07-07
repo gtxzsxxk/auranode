@@ -56,10 +56,13 @@ static void phase_timer_callback(void *arg)
 	}
 }
 
-void lifecycle_init(void)
+esp_err_t lifecycle_init(void)
 {
 	g_phase_mutex = xSemaphoreCreateMutex();
-	configASSERT(g_phase_mutex != NULL);
+	if (g_phase_mutex == NULL) {
+		ESP_LOGE(TAG, "Failed to create phase mutex");
+		return ESP_ERR_NO_MEM;
+	}
 
 	g_phase = PHASE_BOOT_CONFIG;
 	s_ap_client_count = 0;
@@ -72,6 +75,8 @@ void lifecycle_init(void)
 	ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_phase_timer));
 	ESP_ERROR_CHECK(
 	    esp_timer_start_once(s_phase_timer, BOOT_CONFIG_TIMEOUT_US));
+
+	return ESP_OK;
 }
 
 lifecycle_phase_t lifecycle_get_phase(void)
