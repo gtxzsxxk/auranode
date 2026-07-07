@@ -104,11 +104,17 @@ void lifecycle_set_ap_client_count(uint8_t count)
 	    g_phase == PHASE_BOOT_CONFIG) {
 		ESP_LOGI(TAG,
 			 "Boot-config ended with no AP clients; stopping AP");
-		g_phase = PHASE_NORMAL_RUN;
 		xSemaphoreGive(g_phase_mutex);
-		if (!system_commands_wifi_stop_ap())
-			ESP_LOGE(TAG, "Failed to queue AP stop");
-		notify_display();
+		if (system_commands_wifi_stop_ap()) {
+			xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
+			g_phase = PHASE_NORMAL_RUN;
+			xSemaphoreGive(g_phase_mutex);
+			notify_display();
+		} else {
+			ESP_LOGE(
+			    TAG,
+			    "Failed to queue AP stop, staying in boot-config");
+		}
 		return;
 	}
 
