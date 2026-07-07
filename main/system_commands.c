@@ -10,7 +10,7 @@
 
 #define TAG		"system_commands"
 #define CMD_QUEUE_LEN	4
-#define TASK_STACK_SIZE 2048
+#define TASK_STACK_SIZE 4096
 #define TASK_PRIORITY	2
 
 typedef enum {
@@ -99,52 +99,41 @@ esp_err_t system_commands_init(void)
 	return ESP_OK;
 }
 
-void system_commands_reboot_delay_ms(uint32_t delay_ms)
+static bool queue_command(system_command_type_t type, uint32_t delay_ms)
 {
+	if (s_cmd_queue == NULL) {
+		ESP_LOGE(TAG, "Command queue not initialized");
+		return false;
+	}
+
 	system_command_t cmd = {
-	    .type = SYS_CMD_REBOOT,
+	    .type = type,
 	    .delay_ms = delay_ms,
 	};
 
-	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
-		ESP_LOGE(TAG, "Failed to queue reboot command");
+	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
+		ESP_LOGE(TAG, "Failed to queue command %d", (int)type);
+		return false;
+	}
+	return true;
+}
+
+void system_commands_reboot_delay_ms(uint32_t delay_ms)
+{
+	(void)queue_command(SYS_CMD_REBOOT, delay_ms);
 }
 
 void system_commands_factory_reset(void)
 {
-	system_command_t cmd = {
-	    .type = SYS_CMD_FACTORY_RESET,
-	    .delay_ms = 0,
-	};
-
-	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
-		ESP_LOGE(TAG, "Failed to queue factory reset command");
+	(void)queue_command(SYS_CMD_FACTORY_RESET, 0);
 }
 
 bool system_commands_wifi_stop_ap(void)
 {
-	system_command_t cmd = {
-	    .type = SYS_CMD_WIFI_STOP_AP,
-	    .delay_ms = 0,
-	};
-
-	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
-		ESP_LOGE(TAG, "Failed to queue WiFi stop AP command");
-		return false;
-	}
-	return true;
+	return queue_command(SYS_CMD_WIFI_STOP_AP, 0);
 }
 
 bool system_commands_wifi_stop_sta(void)
 {
-	system_command_t cmd = {
-	    .type = SYS_CMD_WIFI_STOP_STA,
-	    .delay_ms = 0,
-	};
-
-	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
-		ESP_LOGE(TAG, "Failed to queue WiFi stop STA command");
-		return false;
-	}
-	return true;
+	return queue_command(SYS_CMD_WIFI_STOP_STA, 0);
 }
