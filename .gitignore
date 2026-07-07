@@ -39,3 +39,6 @@ docs/superpowers/
 
 # Generated build-time config
 main/config/generated_config.h
+
+# Generated web app bundle
+main/web/index.html.gz
