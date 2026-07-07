@@ -24,24 +24,28 @@ esp_err_t mdns_manager_start(const char *hostname)
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "mdns_hostname_set failed: %s",
 			 esp_err_to_name(err));
-		return err;
+		goto fail;
 	}
 
 	err = mdns_instance_name_set("AuraNode");
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "mdns_instance_name_set failed: %s",
 			 esp_err_to_name(err));
-		return err;
+		goto fail;
 	}
 
 	err = mdns_service_add(NULL, "_https", "_tcp", 443, NULL, 0);
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "mdns_service_add failed: %s",
 			 esp_err_to_name(err));
-		return err;
+		goto fail;
 	}
 
 	s_mdns_started = true;
 	ESP_LOGI(TAG, "mDNS hostname: %s.local", hostname);
 	return ESP_OK;
+
+fail:
+	mdns_free();
+	return err;
 }
