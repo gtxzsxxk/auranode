@@ -291,8 +291,6 @@ void wifi_manager_stop_ap(void)
 
 	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 	had_ap = g_network_state.ap_active;
-	g_network_state.ap_active = false;
-	g_network_state.ap_client_count = 0;
 	xSemaphoreGive(g_network_state_mutex);
 
 	if (!had_ap)
@@ -304,15 +302,38 @@ void wifi_manager_stop_ap(void)
 	if (esp_wifi_get_mode(&mode) != ESP_OK)
 		mode = WIFI_MODE_APSTA;
 
+	esp_err_t err;
+
 	if (mode == WIFI_MODE_AP) {
-		ESP_ERROR_CHECK(esp_wifi_stop());
+		err = esp_wifi_stop();
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to stop AP: %s",
+				 esp_err_to_name(err));
+			return;
+		}
 	} else if (mode == WIFI_MODE_APSTA) {
-		ESP_ERROR_CHECK(esp_wifi_stop());
-		ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-		ESP_ERROR_CHECK(esp_wifi_start());
+		err = esp_wifi_stop();
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG,
+				 "Failed to stop APSTA before STA switch: %s",
+				 esp_err_to_name(err));
+			return;
+		}
+		err = esp_wifi_set_mode(WIFI_MODE_STA);
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to set STA mode: %s",
+				 esp_err_to_name(err));
+			return;
+		}
+		err = esp_wifi_start();
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to start STA mode: %s",
+				 esp_err_to_name(err));
+			return;
+		}
 
 		if (s_sta_configured) {
-			esp_err_t err = esp_wifi_connect();
+			err = esp_wifi_connect();
 			if (err != ESP_OK) {
 				ESP_LOGW(TAG, "STA connect failed: %s",
 					 esp_err_to_name(err));
@@ -321,6 +342,11 @@ void wifi_manager_stop_ap(void)
 			}
 		}
 	}
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	g_network_state.ap_active = false;
+	g_network_state.ap_client_count = 0;
+	xSemaphoreGive(g_network_state_mutex);
 }
 
 void wifi_manager_stop_sta(void)
@@ -330,9 +356,6 @@ void wifi_manager_stop_sta(void)
 	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
 	had_sta = g_network_state.sta_connected ||
 		  g_network_state.sta_ssid[0] != '\0';
-	g_network_state.sta_connected = false;
-	g_network_state.sta_ip[0] = '\0';
-	g_network_state.rssi = 0;
 	xSemaphoreGive(g_network_state_mutex);
 
 	if (!had_sta)
@@ -344,11 +367,40 @@ void wifi_manager_stop_sta(void)
 	if (esp_wifi_get_mode(&mode) != ESP_OK)
 		mode = WIFI_MODE_APSTA;
 
+	esp_err_t err;
+
 	if (mode == WIFI_MODE_STA) {
-		ESP_ERROR_CHECK(esp_wifi_stop());
+		err = esp_wifi_stop();
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to stop STA: %s",
+				 esp_err_to_name(err));
+			return;
+		}
 	} else if (mode == WIFI_MODE_APSTA) {
-		ESP_ERROR_CHECK(esp_wifi_stop());
-		ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
-		ESP_ERROR_CHECK(esp_wifi_start());
+		err = esp_wifi_stop();
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG,
+				 "Failed to stop APSTA before AP switch: %s",
+				 esp_err_to_name(err));
+			return;
+		}
+		err = esp_wifi_set_mode(WIFI_MODE_AP);
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to set AP mode: %s",
+				 esp_err_to_name(err));
+			return;
+		}
+		err = esp_wifi_start();
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "Failed to start AP mode: %s",
+				 esp_err_to_name(err));
+			return;
+		}
 	}
+
+	xSemaphoreTake(g_network_state_mutex, portMAX_DELAY);
+	g_network_state.sta_connected = false;
+	g_network_state.sta_ip[0] = '\0';
+	g_network_state.rssi = 0;
+	xSemaphoreGive(g_network_state_mutex);
 }

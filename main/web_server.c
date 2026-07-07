@@ -800,8 +800,13 @@ static esp_err_t reset_post_handler(httpd_req_t *req)
 	if (err != ESP_OK)
 		return err;
 
-	system_commands_factory_reset();
-	return httpd_resp_sendstr(req, "Resetting");
+	if (system_commands_factory_reset_sync()) {
+		system_commands_reboot_delay_ms(1000);
+		return httpd_resp_sendstr(req, "Resetting");
+	}
+
+	return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+				   "Factory reset failed");
 }
 
 static esp_err_t reboot_post_handler(httpd_req_t *req)

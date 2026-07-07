@@ -159,7 +159,7 @@ async function scan(){
   }catch(e){console.error('scan failed',e);}
 }
 async function reboot(){if(confirm('Reboot?')){await api('/api/reboot',{method:'POST'});$('msg').textContent='Rebooting...';}}
-async function factoryReset(){if(confirm('Erase all settings?')){await api('/api/reset',{method:'POST'});$('msg').textContent='Resetting...';}}
+async function factoryReset(){if(!confirm('Erase all settings?'))return;try{const r=await api('/api/reset',{method:'POST'});const t=await r.text();$('msg').textContent=r.ok?t:'Reset failed: '+t;}catch(e){$('msg').textContent='Reset failed: '+e;}}
 checkSession();
 setInterval(refresh,5000);
 </script>

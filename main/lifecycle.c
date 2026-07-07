@@ -97,7 +97,7 @@ void lifecycle_set_ap_client_count(uint8_t count)
 			 "Boot-config ended with no AP clients; stopping AP");
 		g_phase = PHASE_NORMAL_RUN;
 		xSemaphoreGive(g_phase_mutex);
-		wifi_manager_stop_ap();
+		system_commands_wifi_stop_ap();
 		notify_display();
 		return;
 	}
