@@ -369,7 +369,7 @@ void display_pages_render(display_page_t page, lifecycle_phase_t phase,
 
 	u8g2_ClearBuffer(&u8g2);
 
-	if (g_sensor_fault) {
+	if (sensor_state_is_fault()) {
 		net->rssi = wifi_manager_get_rssi();
 		draw_status_bar((uint8_t)page, net->sta_connected);
 		render_sensor_error_page();

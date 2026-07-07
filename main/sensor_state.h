@@ -19,5 +19,7 @@ extern sensor_data_t g_sensor_data;
 extern SemaphoreHandle_t g_sensor_data_mutex;
 
 esp_err_t sensor_state_init(void);
+void sensor_state_set_fault(bool fault);
+bool sensor_state_is_fault(void);
 
 #endif /* SENSOR_STATE_H */

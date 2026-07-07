@@ -30,7 +30,6 @@ static uint16_t i2c_buffer_len;
 
 /* Shared state defined here. */
 TaskHandle_t g_display_task_handle;
-volatile bool g_sensor_fault;
 
 static uint8_t u8x8_byte_hw_i2c(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int,
 				void *arg_ptr)
@@ -208,7 +207,7 @@ esp_err_t display_init(i2c_master_bus_handle_t bus_handle)
 	sh1106_clear_extra_columns();
 
 	g_display_task_handle = NULL;
-	g_sensor_fault = false;
+	sensor_state_set_fault(false);
 
 	return ESP_OK;
 }

@@ -25,7 +25,6 @@ extern "C" {
 
 /* Shared display state. Sensor data lives in sensor_state.h. */
 extern TaskHandle_t g_display_task_handle;
-extern volatile bool g_sensor_fault;
 
 esp_err_t display_init(i2c_master_bus_handle_t bus_handle);
 void display_task(void *pvParameters);

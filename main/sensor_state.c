@@ -8,6 +8,7 @@
 
 sensor_data_t g_sensor_data;
 SemaphoreHandle_t g_sensor_data_mutex;
+static bool s_sensor_fault;
 
 esp_err_t sensor_state_init(void)
 {
@@ -17,5 +18,16 @@ esp_err_t sensor_state_init(void)
 		return ESP_ERR_NO_MEM;
 	}
 	memset(&g_sensor_data, 0, sizeof(g_sensor_data));
+	s_sensor_fault = false;
 	return ESP_OK;
+}
+
+void sensor_state_set_fault(bool fault)
+{
+	s_sensor_fault = fault;
+}
+
+bool sensor_state_is_fault(void)
+{
+	return s_sensor_fault;
 }

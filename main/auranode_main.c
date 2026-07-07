@@ -50,7 +50,7 @@ static void scd41_reader_task(void *pvParameters)
 	if (err != ESP_OK) {
 		ESP_LOGE(TAG, "Failed to start periodic measurement: %s",
 			 esp_err_to_name(err));
-		g_sensor_fault = true;
+		sensor_state_set_fault(true);
 		vTaskDelete(NULL);
 	}
 
@@ -79,7 +79,7 @@ static void scd41_reader_task(void *pvParameters)
 						     &temperature_c, &rh_pct);
 			if (err == ESP_OK) {
 				consecutive_failures = 0;
-				g_sensor_fault = false;
+				sensor_state_set_fault(false);
 
 				printf("CO2: %u ppm, T: %.2f C, RH: %.2f %%\n",
 				       co2_ppm, temperature_c, rh_pct);
@@ -108,8 +108,8 @@ static void scd41_reader_task(void *pvParameters)
 			consecutive_failures++;
 		}
 
-		if (consecutive_failures >= 5 && !g_sensor_fault) {
-			g_sensor_fault = true;
+		if (consecutive_failures >= 5 && !sensor_state_is_fault()) {
+			sensor_state_set_fault(true);
 			ESP_LOGE(TAG, "Sensor fault detected");
 			if (g_display_task_handle != NULL) {
 				xTaskNotify(g_display_task_handle,
