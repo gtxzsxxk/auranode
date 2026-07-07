@@ -41,8 +41,12 @@ static void phase_timer_callback(void *arg)
 		if (!sta_connected) {
 			ESP_LOGI(TAG, "3-minute timeout, no clients and no "
 				      "STA; stopping AP+STA");
-			system_commands_wifi_stop_ap();
-			system_commands_wifi_stop_sta();
+			bool ap_queued = system_commands_wifi_stop_ap();
+			bool sta_queued = system_commands_wifi_stop_sta();
+			if (!ap_queued || !sta_queued) {
+				ESP_LOGE(TAG, "Failed to queue Wi-Fi stop");
+				return;
+			}
 		}
 
 		xSemaphoreTake(g_phase_mutex, portMAX_DELAY);
@@ -97,7 +101,8 @@ void lifecycle_set_ap_client_count(uint8_t count)
 			 "Boot-config ended with no AP clients; stopping AP");
 		g_phase = PHASE_NORMAL_RUN;
 		xSemaphoreGive(g_phase_mutex);
-		system_commands_wifi_stop_ap();
+		if (!system_commands_wifi_stop_ap())
+			ESP_LOGE(TAG, "Failed to queue AP stop");
 		notify_display();
 		return;
 	}
