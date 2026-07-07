@@ -112,24 +112,30 @@ void system_commands_factory_reset(void)
 		ESP_LOGE(TAG, "Failed to queue factory reset command");
 }
 
-void system_commands_wifi_stop_ap(void)
+bool system_commands_wifi_stop_ap(void)
 {
 	system_command_t cmd = {
 	    .type = SYS_CMD_WIFI_STOP_AP,
 	    .delay_ms = 0,
 	};
 
-	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
+	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
 		ESP_LOGE(TAG, "Failed to queue WiFi stop AP command");
+		return false;
+	}
+	return true;
 }
 
-void system_commands_wifi_stop_sta(void)
+bool system_commands_wifi_stop_sta(void)
 {
 	system_command_t cmd = {
 	    .type = SYS_CMD_WIFI_STOP_STA,
 	    .delay_ms = 0,
 	};
 
-	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE)
+	if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
 		ESP_LOGE(TAG, "Failed to queue WiFi stop STA command");
+		return false;
+	}
+	return true;
 }
