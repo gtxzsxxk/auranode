@@ -129,7 +129,11 @@ void app_main(void)
 		return;
 	}
 
-	ESP_ERROR_CHECK(nvs_config_init());
+	esp_err_t nvs_err = nvs_config_init();
+	if (nvs_err != ESP_OK) {
+		ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(nvs_err));
+		goto fail_nvs;
+	}
 	if (sensor_state_init() != ESP_OK) {
 		ESP_LOGE(TAG, "Sensor state init failed");
 		goto fail_sensor;
@@ -274,6 +278,8 @@ fail_i2c:
 fail_system:
 	/* sensor_state mutex and data; nothing to free */
 fail_sensor:
+	/* sensor_state mutex and data; nothing to free */
+fail_nvs:
 	/* nvs_config no dynamic resources */
 	return;
 }
