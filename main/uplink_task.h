@@ -29,12 +29,12 @@ typedef enum {
 
 typedef struct {
 	uplink_state_t state;
-	uint32_t last_success_ms;
-	uint32_t interval_s;
-	char mode[16];
-	int last_status_code;
 	uplink_error_category_t last_error_category;
+	int last_status_code;
 	char last_error_text[UPLINK_ERROR_TEXT_LEN];
+	int64_t last_success_ms;
+	uint16_t interval_s;
+	char mode[16];
 } uplink_public_state_t;
 
 void uplink_task_start(const auranode_config_t *cfg);

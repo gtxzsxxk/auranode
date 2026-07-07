@@ -14,6 +14,7 @@
 #include "uplink_task.h"
 #include "wifi_icon.xbm"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -294,8 +295,8 @@ static void render_data_link_page(void)
 	uplink_public_state_t state = uplink_get_state();
 	const char *state_str;
 	char line[40];
-	uint32_t now_ms = (uint32_t)time_ms();
-	uint32_t elapsed_ms =
+	int64_t now_ms = time_ms();
+	int64_t elapsed_ms =
 	    state.last_success_ms > 0 ? now_ms - state.last_success_ms : 0;
 
 	switch (state.state) {
@@ -335,13 +336,13 @@ static void render_data_link_page(void)
 		string_utf8_truncate_width(line, line, sizeof(line), &u8g2,
 					   OLED_WIDTH - 2 * BODY_MARGIN);
 	} else if (state.last_success_ms > 0) {
-		uint32_t elapsed_s = elapsed_ms / 1000;
+		int64_t elapsed_s = elapsed_ms / 1000;
 
 		if (elapsed_s > 999) {
 			snprintf(line, sizeof(line), "Last: 9-- s ago");
 		} else {
-			snprintf(line, sizeof(line), "Last: %lu s ago",
-				 (unsigned long)elapsed_s);
+			snprintf(line, sizeof(line), "Last: %lld s ago",
+				 (long long)elapsed_s);
 		}
 	} else {
 		snprintf(line, sizeof(line), "Last: --");

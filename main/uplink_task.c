@@ -75,7 +75,7 @@ static void update_state(uplink_state_t state)
 static void update_last_success(void)
 {
 	xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-	s_public_state.last_success_ms = (uint32_t)time_ms();
+	s_public_state.last_success_ms = time_ms();
 	xSemaphoreGive(s_state_mutex);
 }
 
