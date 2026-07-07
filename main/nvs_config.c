@@ -207,11 +207,42 @@ esp_err_t nvs_config_load(auranode_config_t *cfg)
 			goto out;
 
 		if (cfg->uplink_device_name[0] != '\0') {
+			nvs_handle_t write_handle;
+
 			ESP_LOGW(TAG,
 				 "Migrating device_name to uplink_dev_name");
-			nvs_set_str(handle, "uplink_dev_name",
-				    cfg->uplink_device_name);
-			nvs_commit(handle);
+			err = nvs_open(NVS_NAMESPACE, NVS_READWRITE,
+				       &write_handle);
+			if (err != ESP_OK) {
+				ESP_LOGE(
+				    TAG,
+				    "Failed to open writable NVS handle: %s",
+				    esp_err_to_name(err));
+				goto out;
+			}
+
+			err = nvs_set_str(write_handle, "uplink_dev_name",
+					  cfg->uplink_device_name);
+			if (err != ESP_OK) {
+				ESP_LOGE(TAG,
+					 "Failed to write migrated "
+					 "uplink_dev_name: %s",
+					 esp_err_to_name(err));
+				nvs_close(write_handle);
+				goto out;
+			}
+
+			err = nvs_commit(write_handle);
+			if (err != ESP_OK) {
+				ESP_LOGE(TAG,
+					 "Failed to commit migrated "
+					 "uplink_dev_name: %s",
+					 esp_err_to_name(err));
+				nvs_close(write_handle);
+				goto out;
+			}
+
+			nvs_close(write_handle);
 		}
 	}
 
