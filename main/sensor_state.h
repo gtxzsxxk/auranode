@@ -1,6 +1,7 @@
 #ifndef SENSOR_STATE_H
 #define SENSOR_STATE_H
 
+#include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -17,6 +18,6 @@ typedef struct {
 extern sensor_data_t g_sensor_data;
 extern SemaphoreHandle_t g_sensor_data_mutex;
 
-void sensor_state_init(void);
+esp_err_t sensor_state_init(void);
 
 #endif /* SENSOR_STATE_H */
