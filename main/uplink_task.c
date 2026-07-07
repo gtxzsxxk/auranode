@@ -388,9 +388,28 @@ static void mqtt_publish_loop(uint32_t *backoff_ms)
 		return;
 	}
 
-	ESP_ERROR_CHECK(esp_mqtt_client_register_event(
-	    client, ESP_EVENT_ANY_ID, &mqtt_event_handler, NULL));
-	ESP_ERROR_CHECK(esp_mqtt_client_start(client));
+	esp_err_t reg_err = esp_mqtt_client_register_event(
+	    client, ESP_EVENT_ANY_ID, &mqtt_event_handler, NULL);
+	if (reg_err != ESP_OK) {
+		ESP_LOGE(TAG, "MQTT register event failed: %s",
+			 esp_err_to_name(reg_err));
+		esp_mqtt_client_destroy(client);
+		update_state(UPLINK_STATE_DISCONNECTED);
+		vTaskDelay(pdMS_TO_TICKS(*backoff_ms));
+		*backoff_ms = next_backoff(*backoff_ms);
+		return;
+	}
+
+	esp_err_t start_err = esp_mqtt_client_start(client);
+	if (start_err != ESP_OK) {
+		ESP_LOGE(TAG, "MQTT client start failed: %s",
+			 esp_err_to_name(start_err));
+		esp_mqtt_client_destroy(client);
+		update_state(UPLINK_STATE_DISCONNECTED);
+		vTaskDelay(pdMS_TO_TICKS(*backoff_ms));
+		*backoff_ms = next_backoff(*backoff_ms);
+		return;
+	}
 
 	ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(CONNECT_TIMEOUT_MS));
 
@@ -604,12 +623,19 @@ void uplink_task_start(const auranode_config_t *cfg)
 		sizeof(s_public_state.mode));
 
 	s_state_mutex = xSemaphoreCreateMutex();
-	configASSERT(s_state_mutex != NULL);
+	if (s_state_mutex == NULL) {
+		ESP_LOGE(TAG, "Failed to create state mutex");
+		return;
+	}
 
 	BaseType_t created = xTaskCreate(uplink_loop, "uplink", TASK_STACK_SIZE,
 					 NULL, TASK_PRIORITY, &s_task_handle);
-	(void)created;
-	configASSERT(created == pdPASS);
+	if (created != pdPASS) {
+		ESP_LOGE(TAG, "Failed to create uplink task");
+		vSemaphoreDelete(s_state_mutex);
+		s_state_mutex = NULL;
+		return;
+	}
 }
 
 uplink_public_state_t uplink_get_state(void)
